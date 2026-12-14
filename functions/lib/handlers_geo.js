@@ -10,9 +10,9 @@ export async function geoImport(ctx) {
   let bootstrap = false;
   if (!user || user.role !== 'admin') {
     const done = await env.DB.prepare("SELECT v FROM geo_meta WHERE k = 'geo_complete'").first().catch(() => null);
-    if (done && done.v === '1') return fail('admins only', 403);
+    if (done && done.v === '1') return fail('ده للإدارة بس', 403);
     const rl = await rateLimit(env, 'geo-import-bootstrap:' + (request.headers.get('cf-connecting-ip') || 'x'), 40, 3600);
-    if (!rl.ok) return fail('too many attempts', 429);
+    if (!rl.ok) return fail('محاولات كتير — استنى شوية', 429);
     bootstrap = true;
   }
   const {data, error} = await readJSON(request, 900000);
@@ -55,14 +55,14 @@ export async function geoGovs(ctx) {
 
 export async function geoCities(ctx) {
   const gov = num(ctx.url.searchParams.get('gov'));
-  if (!gov) return fail('gov is required', 422);
+  if (!gov) return fail('اختار المحافظة', 422);
   const {results} = await ctx.env.DB.prepare('SELECT id, name_ar, name_en, lat, lng FROM geo_city WHERE gov_id = ? ORDER BY name_ar').bind(gov).all();
   return json({cities: results || []});
 }
 
 export async function geoAreas(ctx) {
   const city = num(ctx.url.searchParams.get('city'));
-  if (!city) return fail('city is required', 422);
+  if (!city) return fail('اختار المدينة', 422);
   const {results} = await ctx.env.DB.prepare('SELECT id, name_ar, name_en, lat, lng FROM geo_area WHERE city_id = ? ORDER BY name_ar LIMIT 400').bind(city).all();
   return json({areas: results || []});
 }
@@ -74,7 +74,7 @@ export async function geoSearch(ctx) {
   if (!q || q.length < 2) return json({results: []});
   const like = '%' + q.trim() + '%';
   const rl = await rateLimit(env, 'geo:' + (ctx.user ? ctx.user.id : 'anon'), 240, 300);
-  if (!rl.ok) return fail('slow down a little', 429);
+  if (!rl.ok) return fail('استنى شوية وجرّب تاني', 429);
   const {results} = await env.DB.prepare(`
     SELECT 'area' AS level, a.id, a.name_ar, a.name_en, a.lat, a.lng, c.name_ar AS city, g.name_ar AS gov
       FROM geo_area a JOIN geo_city c ON c.id = a.city_id JOIN geo_gov g ON g.id = a.gov_id

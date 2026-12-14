@@ -350,6 +350,7 @@ views.item = {
           location.hash = '#/thread/' + res.thread_id;
         } catch (e) {
           chatBtn.disabled = false;
+          if (e && e.status === 401) { location.hash = '#/login?next=' + encodeURIComponent('#/item/' + chatBtn.dataset.report); return; }
           toast(e.message || (LANG === 'ar' ? 'حصلت مشكلة، جرّب تاني' : 'Something went wrong'));
         }
       });

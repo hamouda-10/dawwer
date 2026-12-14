@@ -35,11 +35,19 @@ const photoOf = r => (r && r.photo) || './assets/img/item-other.jpg';
 
 /* ---------- maps ---------- */
 function clearMaps(){
-  state.maps.forEach(m => { try { m.remove(); } catch (e) {} });
+  state.maps.forEach(m => {
+    try {
+      m.__dead = true;
+      if (typeof m._stop === 'function') m._stop();          /* وقّف أي حركة/زوم شغالة */
+      m.options.zoomAnimation = false;
+      m.options.fadeAnimation = false;
+      m.remove();
+    } catch (e) {}
+  });
   state.maps = [];
 }
 function baseMap(node, center, zoom){
-  const map = L.map(node, {zoomControl: true, scrollWheelZoom: true, wheelPxPerZoomLevel: 90, touchZoom: true, tap: false}).setView(center || [30.0444, 31.2357], zoom || 11);
+  const map = L.map(node, {zoomControl: true, scrollWheelZoom: true, wheelPxPerZoomLevel: 90, touchZoom: true, tap: false, zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false}).setView(center || [30.0444, 31.2357], zoom || 11);
   /* الخريطة بتاخد الـscroll وهي تحت الماوس، وأول ما الماوس يخرج الصفحة بتكمل عادي */
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
@@ -81,8 +89,33 @@ function drawMarkers(map, rows){
 }
 
 /* ---------- components ---------- */
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest && e.target.closest('.rc-chat');
+  if (!btn) return;
+  e.preventDefault();
+  if (!window.Store || !Store.user) { location.hash = '#/login?next=' + encodeURIComponent('#/explore'); return; }
+  btn.disabled = true;
+  try {
+    const res = await API.post('/reports/' + encodeURIComponent(btn.dataset.report) + '/thread', {});
+    location.hash = '#/thread/' + res.thread_id;
+  } catch (err) {
+    btn.disabled = false;
+    toast(err && err.message ? err.message : 'حصلت مشكلة، جرّب تاني');
+  }
+});
+/* صورة محمية بالجلسة: لو مش متاحة لحسابك بنحط بديل بدل ما تبان مكسورة */
+document.addEventListener('error', (e) => {
+  const el = e.target;
+  if (!el || el.tagName !== 'IMG' || el.dataset.fbDone) return;
+  const src = el.getAttribute('src') || '';
+  if (src.indexOf('/api/photos/') === -1 && src.indexOf('/api/avatars/') === -1) return;
+  el.dataset.fbDone = '1';
+  el.src = el.classList.contains('avatar-img') ? './assets/img/logo.svg' : './assets/img/item-other.jpg';
+}, true);
 function reportCard(r){
-  return `<a class="rc reveal" href="#/item/${r.id}">
+  const own = window.Store && Store.user && r.owner_id === Store.user.id;
+  return `<div class="rc-wrap reveal">
+  <a class="rc" href="#/item/${r.id}">
     <div class="rc-media">
       <img src="${photoOf(r)}" alt="${esc(r.title)}" loading="lazy" />
       <div class="rc-badges"><span class="pill ${r.kind === 'lost' ? 'pill-lost' : 'pill-found'}">${r.kind === 'lost' ? t('filter_lost') : t('filter_found')}</span></div>
@@ -97,7 +130,9 @@ function reportCard(r){
         <span>${icon('clock')}${timeAgo(r.created_at)}</span>
       </div>
     </div>
-  </a>`;
+  </a>
+  ${own ? '' : `<button type="button" class="rc-chat" data-report="${r.id}" aria-label="${LANG === 'ar' ? 'كلّم صاحب البلاغ' : 'Message the owner'}">${icon('chat')}<span>${LANG === 'ar' ? 'كلّم' : 'Chat'}</span></button>`}
+  </div>`;
 }
 function emptyState(iconName, text, cta){
   return `<div class="empty">${icon(iconName)}<p>${text}</p>${cta || ''}</div>`;

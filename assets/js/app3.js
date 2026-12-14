@@ -181,9 +181,9 @@ views.messages = {
         <div class="grid" style="margin-top:26px;gap:12px">
           ${threads.length ? threads.map(th => `
             <a class="row-card" href="#/thread/${th.id}">
-              <img src="${th.report.photo || './assets/img/item-other.jpg'}" alt="" />
+              <img src="${(th.report && th.report.photo) || './assets/img/item-other.jpg'}" alt="" />
               <div class="body">
-                <span class="title">${esc(th.other.name)} · ${catName(th.report.category)}</span>
+                <span class="title">${esc(th.other.name)}${th.report && th.report.category ? ' · ' + catName(th.report.category) : ''}</span>
                 <span class="sub">${esc(th.last_message || '')}</span>
               </div>
               <div style="display:grid;gap:6px;justify-items:end">

@@ -41,7 +41,7 @@ const REPORT_SELECT = `SELECT r.*,
 export async function register(ctx) {
   const {env, request} = ctx;
   const rl = await rateLimit(env, 'register:' + clientIP(request), 6, 3600);
-  if (!rl.ok) return fail('too many attempts, try later', 429, {'retry-after': String(rl.retryAfter || 600)});
+  if (!rl.ok) return fail('محاولات كتير — استنى شوية وجرّب تاني', 429, {'retry-after': String(rl.retryAfter || 600)});
   const {data, error} = await readJSON(request);
   if (error) return fail(error, 400);
 
@@ -53,12 +53,12 @@ export async function register(ctx) {
   const city = str(data.city, {max: 80});
   const village = str(data.village, {max: 80});
 
-  if (!handle || !/^[a-z0-9_.-]+$/i.test(handle)) return fail('handle must be 3-24 letters, numbers, dot, dash or underscore', 422);
-  if (!display) return fail('display name is required', 422);
-  if (password.length < 8 || password.length > 200) return fail('password must be at least 8 characters', 422);
+  if (!handle || !/^[a-z0-9_.-]+$/i.test(handle)) return fail('اسم المستخدم 3-24 حرف إنجليزي/أرقام (ونقطة أو شرطة كمان مسموحة)', 422);
+  if (!display) return fail('اكتب الاسم اللي هيظهر', 422);
+  if (password.length < 8 || password.length > 200) return fail('الباسورد لازم 8 حروف على الأقل', 422);
 
   const taken = await env.DB.prepare('SELECT id FROM users WHERE handle = ?').bind(handle.toLowerCase()).first();
-  if (taken) return fail('this handle is taken', 409);
+  if (taken) return fail('اسم المستخدم ده محجوز — جرّب غيره', 409);
 
   const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first();
   const role = (count?.n || 0) === 0 ? 'admin' : 'user';
@@ -77,17 +77,17 @@ export async function login(ctx) {
   if (error) return fail(error, 400);
   const handle = str(data.handle, {min: 3, max: 24});
   const password = typeof data.password === 'string' ? data.password : '';
-  if (!handle || !password) return fail('handle and password are required', 422);
+  if (!handle || !password) return fail('اكتب اسم المستخدم والباسورد', 422);
 
   const rlIp = await rateLimit(env, 'login:' + clientIP(request), 20, 900);
   const rlUser = await rateLimit(env, 'login:' + handle.toLowerCase(), 8, 900);
-  if (!rlIp.ok || !rlUser.ok) return fail('too many attempts, wait a few minutes', 429);
+  if (!rlIp.ok || !rlUser.ok) return fail('محاولات كتير — استنى كام دقيقة وجرّب تاني', 429);
 
   const user = await env.DB.prepare('SELECT * FROM users WHERE handle = ?').bind(handle.toLowerCase()).first();
   if (!user) return fail('الاسم أو كلمة السر غلط', 401);
   if (user.disabled) return fail('الحساب ده موقوف، كلّم الإدارة', 403);
   const ok = await verifyPassword(password, user.password_hash);
-  if (!ok) return fail('wrong handle or password', 401);
+  if (!ok) return fail('اسم المستخدم أو الباسورد غلط', 401);
   await env.DB.prepare('UPDATE users SET last_seen_at = ? WHERE id = ?').bind(nowISO(), user.id).run();
   const token = await createSession(env, user.id, request);
   return json({user: publicUser(user)}, 200, {'set-cookie': sessionCookie(token)});
@@ -167,8 +167,8 @@ export async function addQuestions(ctx) {
 export async function getReport(ctx) {
   const {env, params, user} = ctx;
   const row = await env.DB.prepare(`${REPORT_SELECT} WHERE r.id = ?`).bind(params.id).first();
-  if (!row) return fail('report not found', 404);
-  if (row.moderation !== 'ok' && (!user || (user.id !== row.user_id && user.role !== 'admin'))) return fail('report not found', 404);
+  if (!row) return fail('البلاغ مش موجود', 404);
+  if (row.moderation !== 'ok' && (!user || (user.id !== row.user_id && user.role !== 'admin'))) return fail('البلاغ مش موجود', 404);
   const owner = await env.DB.prepare('SELECT id, handle, display_name, rating_sum, rating_count, created_at FROM users WHERE id = ?').bind(row.user_id).first();
   const base = {report: publicReport(row), owner: publicUser(owner)};
   if (user && user.id !== row.user_id) {
@@ -184,9 +184,9 @@ export async function getReport(ctx) {
 
 export async function createReport(ctx) {
   const {env, request, user} = ctx;
-  if (!user) return fail('sign in first', 401);
+  if (!user) return fail('لازم تدخل الأول', 401);
   const rl = await rateLimit(env, 'report:' + user.id, 12, 3600);
-  if (!rl.ok) return fail('you have filed a lot of reports, try again later', 429);
+  if (!rl.ok) return fail('عملت بلاغات كتير في وقت قصير — جرّب بعد شوية', 429);
 
   const {data, error} = await readJSON(request, 1200000);
   if (error) return fail(error, 400);
@@ -204,9 +204,9 @@ export async function createReport(ctx) {
   const lat = num(data.lat, {min: -90, max: 90});
   const lng = num(data.lng, {min: -180, max: 180});
   const eventDate = str(data.event_date, {max: 10});
-  if (!kind || !category || !title || !description) return fail('kind, category, title and description are required', 422);
-  if (!area) return fail('area is required', 422);
-  if (!eventDate || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) return fail('event date is required', 422);
+  if (!kind || !category || !title || !description) return fail('كمّل نوع البلاغ والتصنيف والعنوان والوصف', 422);
+  if (!area) return fail('اختار المكان الأول', 422);
+  if (!eventDate || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) return fail('حدد تاريخ الحادثة', 422);
 
   const questions = Array.isArray(data.questions) ? data.questions.slice(0, 3) : [];
   const cleanQuestions = [];
@@ -274,38 +274,38 @@ async function computeMatches(env, report) {
 
 export async function reportMatches(ctx) {
   const {env, params, user} = ctx;
-  if (!user) return fail('sign in first', 401);
+  if (!user) return fail('لازم تدخل الأول', 401);
   const report = await env.DB.prepare('SELECT * FROM reports WHERE id = ?').bind(params.id).first();
-  if (!report) return fail('report not found', 404);
-  if (report.user_id !== user.id) return fail('only the owner can see matches', 403);
+  if (!report) return fail('البلاغ مش موجود', 404);
+  if (report.user_id !== user.id) return fail('صاحب البلاغ بس اللي يشوف المطابقات', 403);
   const matches = await computeMatches(env, report);
   return json({matches: matches.slice(0, 12)});
 }
 
 export async function patchReport(ctx) {
   const {env, params, user, request} = ctx;
-  if (!user) return fail('sign in first', 401);
+  if (!user) return fail('لازم تدخل الأول', 401);
   const {data, error} = await readJSON(request);
   if (error) return fail(error, 400);
   const row = await env.DB.prepare('SELECT * FROM reports WHERE id = ?').bind(params.id).first();
-  if (!row) return fail('report not found', 404);
-  if (row.user_id !== user.id && user.role !== 'admin') return fail('not your report', 403);
+  if (!row) return fail('البلاغ مش موجود', 404);
+  if (row.user_id !== user.id && user.role !== 'admin') return fail('ده مش بلاغك', 403);
   if (data.status === 'closed') {
     await env.DB.prepare("UPDATE reports SET status = 'closed', closed_at = ? WHERE id = ?").bind(nowISO(), row.id).run();
     return json({ok: true});
   }
-  return fail('unsupported update', 422);
+  return fail('التعديل ده مش مدعوم', 422);
 }
 
 export async function deleteReport(ctx) {
   const {env, params, user} = ctx;
-  if (!user) return fail('sign in first', 401);
+  if (!user) return fail('لازم تدخل الأول', 401);
   const row = await env.DB.prepare('SELECT * FROM reports WHERE id = ?').bind(params.id).first();
-  if (!row) return fail('report not found', 404);
-  if (row.user_id !== user.id && user.role !== 'admin') return fail('not your report', 403);
+  if (!row) return fail('البلاغ مش موجود', 404);
+  if (row.user_id !== user.id && user.role !== 'admin') return fail('ده مش بلاغك', 403);
   const openThread = await env.DB.prepare('SELECT id FROM threads WHERE (report_id = ? OR other_report_id = ?) AND status != \'delivered\' LIMIT 1')
     .bind(row.id, row.id).first();
-  if (openThread) return fail('this report has an open chat — close it after the handover instead', 409);
+  if (openThread) return fail('فيه محادثة مفتوحة على البلاغ ده — اقفلها بعد التسليم بدل الحذف', 409);
   await env.DB.batch([
     env.DB.prepare('DELETE FROM photos WHERE report_id = ?').bind(row.id),
     env.DB.prepare('DELETE FROM report_questions WHERE report_id = ?').bind(row.id),
@@ -316,7 +316,7 @@ export async function deleteReport(ctx) {
 
 export async function myReports(ctx) {
   const {env, user} = ctx;
-  if (!user) return fail('sign in first', 401);
+  if (!user) return fail('لازم تدخل الأول', 401);
   const {results} = await env.DB.prepare(`${REPORT_SELECT} WHERE r.user_id = ? ORDER BY r.created_at DESC LIMIT 100`).bind(user.id).all();
   const rows = results || [];
   const withMatches = [];
@@ -334,14 +334,22 @@ export async function myReports(ctx) {
 
 /* ---------------- photos ---------------- */
 export async function getPhoto(ctx) {
-  const {env, params} = ctx;
-  const row = await env.DB.prepare('SELECT mime, data FROM photos WHERE id = ?').bind(params.id).first();
-  if (!row) return new Response('not found', {status: 404});
+  const {env, params, user} = ctx;
+  if (!user) return fail('لازم تدخل الأول', 401);
+  const row = await env.DB.prepare('SELECT p.mime, p.data, p.report_id, r.user_id AS owner FROM photos p JOIN reports r ON r.id = p.report_id WHERE p.id = ?')
+    .bind(params.id).first();
+  if (!row) return fail('الصورة مش موجودة', 404);
+  if (row.owner !== user.id) {
+    /* مسموح كمان للطرف التاني في محادثة على نفس البلاغ */
+    const t = await env.DB.prepare('SELECT 1 AS ok FROM threads WHERE (user_a = ? OR user_b = ?) AND (report_id = ? OR other_report_id = ?) LIMIT 1')
+      .bind(user.id, user.id, row.report_id, row.report_id).first();
+    if (!t) return fail('الصورة دي مش متاحة لحسابك', 403);
+  }
   const binary = Uint8Array.from(atob(row.data), c => c.charCodeAt(0));
   return new Response(binary, {
     headers: {
       'content-type': row.mime,
-      'cache-control': 'public, max-age=31536000, immutable',
+      'cache-control': 'private, max-age=300',
       'x-content-type-options': 'nosniff',
       'content-security-policy': "default-src 'none'"
     }
@@ -350,7 +358,7 @@ export async function getPhoto(ctx) {
 
 export async function patchMe(ctx) {
   const {env, user, request} = ctx;
-  if (!user) return fail('login required', 401);
+  if (!user) return fail('لازم تدخل الأول', 401);
   const {data, error} = await readJSON(request);
   if (error) return fail(error, 400);
   const display = str(data.display_name, {min: 2, max: 40}) || user.display_name;
@@ -402,6 +410,11 @@ export async function deleteAvatar(ctx) {
 export async function getAvatar(ctx) {
   const {env, params, user} = ctx;
   if (!user) return fail('لازم تدخل الأول', 401);
+  if (params.id !== user.id) {
+    const t = await env.DB.prepare('SELECT 1 AS ok FROM threads WHERE (user_a = ? AND user_b = ?) OR (user_a = ? AND user_b = ?) LIMIT 1')
+      .bind(user.id, params.id, params.id, user.id).first();
+    if (!t) return fail('الصورة دي مش متاحة لحسابك', 403);
+  }
   const row = await env.DB.prepare('SELECT mime, data FROM avatars WHERE user_id = ?').bind(params.id).first();
   if (!row) return new Response('not found', {status: 404});
   const binary = Uint8Array.from(atob(row.data), c => c.charCodeAt(0));
@@ -477,7 +490,7 @@ export async function googleStart(ctx) {
   const {env, request} = ctx;
   const url = new URL(request.url);
   const id = env.GOOGLE_CLIENT_ID;
-  if (!id) return fail('google sign-in is not configured on this deployment', 503);
+  if (!id) return fail('الدخول بجوجل مش متظبط على النسخة دي', 503);
   const state = uid('st');
   const redirect = url.origin + '/api/auth/google/callback';
   const q = new URLSearchParams({
@@ -500,9 +513,9 @@ export async function googleCallback(ctx) {
   const state = url.searchParams.get('state');
   const cookieState = readCookie(request, 'dw_oauth');
   if (url.searchParams.get('error')) return Response.redirect(url.origin + '/#/login?google=cancelled', 302);
-  if (!code || !state || !cookieState || state !== cookieState) return fail('google sign-in failed (state mismatch)', 400);
+  if (!code || !state || !cookieState || state !== cookieState) return fail('الدخول بجوجل فشل — جرّب تاني من الأول', 400);
   const id = env.GOOGLE_CLIENT_ID, secret = env.GOOGLE_CLIENT_SECRET;
-  if (!id || !secret) return fail('google sign-in is not configured on this deployment', 503);
+  if (!id || !secret) return fail('الدخول بجوجل مش متظبط على النسخة دي', 503);
   const redirect = url.origin + '/api/auth/google/callback';
 
   const tr = await fetch('https://oauth2.googleapis.com/token', {
@@ -510,12 +523,12 @@ export async function googleCallback(ctx) {
     headers: {'content-type': 'application/x-www-form-urlencoded'},
     body: new URLSearchParams({code, client_id: id, client_secret: secret, redirect_uri: redirect, grant_type: 'authorization_code'})
   });
-  if (!tr.ok) return fail('google token exchange failed', 502);
+  if (!tr.ok) return fail('الدخول بجوجل فشل — جرّب تاني', 502);
   const tj = await tr.json();
   const ur = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {headers: {authorization: 'Bearer ' + tj.access_token}});
-  if (!ur.ok) return fail('google profile fetch failed', 502);
+  if (!ur.ok) return fail('مقدرناش نجيب بيانات حساب جوجل — جرّب تاني', 502);
   const g = await ur.json();
-  if (!g.sub) return fail('google profile had no subject', 502);
+  if (!g.sub) return fail('حساب جوجل رجّع بيانات ناقصة — جرّب تاني', 502);
   const email = (g.email || '').toLowerCase();
   const emailOk = g.email_verified !== false;
 
@@ -567,7 +580,7 @@ export async function stats(ctx) {
 /* grouped matches for every open report the signed-in user owns */
 export async function myMatches(ctx) {
   const {env, user} = ctx;
-  if (!user) return fail('sign in first', 401);
+  if (!user) return fail('لازم تدخل الأول', 401);
   const {results: mine} = await env.DB.prepare(`${REPORT_SELECT} WHERE r.user_id = ? AND r.status != 'closed' ORDER BY r.created_at DESC LIMIT 20`).bind(user.id).all();
   const groups = [];
   for (const report of mine || []) {

@@ -119,6 +119,10 @@ export async function onRequest(context) {
       return await handler({request, env, url, params, user});
     } catch (e) {
       console.error('api_error', pattern.join('/'), e && e.stack ? e.stack : String(e));
+      try {
+        await env.DB.prepare("INSERT INTO audit_log (id, admin_id, action, target, detail, created_at) VALUES (?, NULL, 'api_error', ?, ?, ?)")
+          .bind('err' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), pattern.join('/'), String(e && e.message ? e.message : e).slice(0, 400), new Date().toISOString()).run();
+      } catch (e2) {}
       return fail('server error', 500);
     }
   }

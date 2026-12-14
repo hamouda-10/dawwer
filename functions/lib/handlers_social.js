@@ -39,18 +39,17 @@ export async function openThread(ctx) {
     }
     mine = best ? best.row : null;
   }
-  if (!mine) return fail('اعمل بلاغ عن حاجتك الأول عشان تقدر تتكلم مع صاحب البلاغ', 422);
-
-  const existing = await env.DB.prepare('SELECT * FROM threads WHERE (report_id = ? AND other_report_id = ?) OR (report_id = ? AND other_report_id = ?)')
-    .bind(mine.id, target.id, target.id, mine.id).first();
+  /* دوسة واحدة: أي حد داخل يقدر يفتح محادثة على البلاغ — مفيش تحقق ولا خطوة زيادة */
+  const existing = await env.DB.prepare('SELECT * FROM threads WHERE (report_id = ? OR other_report_id = ?) AND (user_a = ? OR user_b = ?) LIMIT 1')
+    .bind(target.id, target.id, user.id, user.id).first();
   if (existing) return json({thread_id: existing.id, existing: true, verified: !!existing.verified});
 
-  const score = scorePair(mine, target).score;
+  const score = mine ? scorePair(mine, target).score : 0;
   const id = uid('thr');
   await env.DB.batch([
     env.DB.prepare(`INSERT INTO threads (id, report_id, other_report_id, user_a, user_b, score, status, created_at, last_message_at, read_a, read_b, verified)
       VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, 0)`)
-      .bind(id, mine.id, target.id, mine.user_id, target.user_id, score, nowISO(), nowISO(), nowISO(), nowISO()),
+      .bind(id, target.id, mine ? mine.id : ('none:' + user.id), user.id, target.user_id, score, nowISO(), nowISO(), nowISO(), nowISO()),
   ]);
   await notify(env, target.user_id, {type: 'chat', title: 'حد عايز يكلمك على بلاغك', body: target.title, link: '#/thread/' + id});
   return json({thread_id: id, created: true, verified: false});
@@ -59,9 +58,9 @@ export async function openThread(ctx) {
 /* ---------------- claim / verify ownership ---------------- */
 export async function claimReport(ctx) {
   const {env, params, user, request} = ctx;
-  if (!user) return fail('sign in first', 401);
+  if (!user) return fail('لازم تدخل الأول', 401);
   const rl = await rateLimit(env, 'claim:' + user.id, 30, 3600);
-  if (!rl.ok) return fail('too many attempts', 429);
+  if (!rl.ok) return fail('محاولات كتير — استنى شوية', 429);
 
   const {data, error} = await readJSON(request);
   if (error) return fail(error, 400);
@@ -92,7 +91,7 @@ export async function claimReport(ctx) {
     }
     mine = best ? best.row : null;
   }
-  if (!mine) return fail('file a report for your own item first', 422);
+  if (!mine) return fail('لازم تعمل بلاغ عن حاجتك الأول', 422);
 
   const existing = await env.DB.prepare('SELECT * FROM threads WHERE (report_id = ? AND other_report_id = ?) OR (report_id = ? AND other_report_id = ?)')
     .bind(mine.id, target.id, target.id, mine.id).first();
@@ -101,7 +100,7 @@ export async function claimReport(ctx) {
     return json({thread_id: existing.id, existing: true, verified: true});
   }
 
-  const score = scorePair(mine, target).score;
+  const score = mine ? scorePair(mine, target).score : 0;
   const id = uid('thr');
   const a = mine.user_id, b = target.user_id;
   await env.DB.batch([
@@ -118,7 +117,7 @@ export async function claimReport(ctx) {
 /* ---------------- threads ---------------- */
 export async function listThreads(ctx) {
   const {env, user} = ctx;
-  if (!user) return fail('sign in first', 401);
+  if (!user) return fail('لازم تدخل الأول', 401);
   const {results} = await env.DB.prepare(`
     SELECT t.*, 
       (SELECT body FROM messages m WHERE m.thread_id = t.id ORDER BY m.created_at DESC LIMIT 1) AS last_body,
@@ -128,7 +127,7 @@ export async function listThreads(ctx) {
       (SELECT p.id FROM photos p WHERE p.report_id = r.id ORDER BY p.position LIMIT 1) AS other_photo,
       u.display_name AS other_name, u.handle AS other_handle
     FROM threads t
-    JOIN reports r ON r.id = CASE WHEN t.user_a = ? THEN t.other_report_id ELSE t.report_id END
+    LEFT JOIN reports r ON r.id = CASE WHEN t.user_a = ? THEN t.other_report_id ELSE t.report_id END
     JOIN users u ON u.id = CASE WHEN t.user_a = ? THEN t.user_b ELSE t.user_a END
     WHERE t.user_a = ? OR t.user_b = ?
     ORDER BY COALESCE(last_at, t.created_at) DESC LIMIT 50`)
@@ -142,14 +141,14 @@ export async function listThreads(ctx) {
 
 async function loadThread(env, id, user) {
   const t = await env.DB.prepare('SELECT * FROM threads WHERE id = ?').bind(id).first();
-  if (!t) return {error: fail('chat not found', 404)};
-  if (t.user_a !== user.id && t.user_b !== user.id) return {error: fail('not your chat', 403)};
+  if (!t) return {error: fail('المحادثة مش موجودة', 404)};
+  if (t.user_a !== user.id && t.user_b !== user.id) return {error: fail('المحادثة دي مش بتاعتك', 403)};
   return {thread: t};
 }
 
 export async function getThread(ctx) {
   const {env, params, user} = ctx;
-  if (!user) return fail('sign in first', 401);
+  if (!user) return fail('لازم تدخل الأول', 401);
   const {thread, error} = await loadThread(env, params.id, user);
   if (error) return error;
 
@@ -242,16 +241,16 @@ export async function markProof(ctx) {
 
 export async function postMessage(ctx) {
   const {env, params, user, request} = ctx;
-  if (!user) return fail('sign in first', 401);
+  if (!user) return fail('لازم تدخل الأول', 401);
   const {thread, error} = await loadThread(env, params.id, user);
   if (error) return error;
-  if (thread.status === 'delivered') return fail('this chat is closed', 409);
+  if (thread.status === 'delivered') return fail('المحادثة دي اتقفلت', 409);
   const rl = await rateLimit(env, 'msg:' + user.id, 90, 900);
-  if (!rl.ok) return fail('slow down a little', 429);
+  if (!rl.ok) return fail('استنى شوية وجرّب تاني', 429);
   const {data, error: jerr} = await readJSON(request);
   if (jerr) return fail(jerr, 400);
   const body = str(data.body, {min: 1, max: 1000});
-  if (!body) return fail('message is empty or too long', 422);
+  if (!body) return fail('الرسالة فاضية أو طويلة أوي (الحد 1000 حرف)', 422);
 
   const id = uid('msg');
   const at = nowISO();
@@ -266,10 +265,10 @@ export async function postMessage(ctx) {
 
 export async function startHandover(ctx) {
   const {env, params, user} = ctx;
-  if (!user) return fail('sign in first', 401);
+  if (!user) return fail('لازم تدخل الأول', 401);
   const {thread, error} = await loadThread(env, params.id, user);
   if (error) return error;
-  if (thread.status === 'delivered') return fail('already delivered', 409);
+  if (thread.status === 'delivered') return fail('التسليم تم خلاص', 409);
   let code = thread.handover_code;
   if (!code) {
     code = 'DWR-' + String(Math.floor(1000 + Math.random() * 9000));
@@ -280,7 +279,7 @@ export async function startHandover(ctx) {
 
 export async function confirmHandover(ctx) {
   const {env, params, user, request} = ctx;
-  if (!user) return fail('sign in first', 401);
+  if (!user) return fail('لازم تدخل الأول', 401);
   const {thread, error} = await loadThread(env, params.id, user);
   if (error) return error;
   if (thread.status === 'delivered') return json({ok: true, already: true});
@@ -316,19 +315,19 @@ export async function confirmHandover(ctx) {
 
 export async function rateThread(ctx) {
   const {env, params, user, request} = ctx;
-  if (!user) return fail('sign in first', 401);
+  if (!user) return fail('لازم تدخل الأول', 401);
   const {thread, error} = await loadThread(env, params.id, user);
   if (error) return error;
-  if (thread.status !== 'delivered') return fail('you can rate after the handover', 409);
+  if (thread.status !== 'delivered') return fail('التقييم بعد التسليم بس', 409);
   const {data, error: jerr} = await readJSON(request);
   if (jerr) return fail(jerr, 400);
   const stars = num(data.stars, {min: 1, max: 5});
-  if (!stars) return fail('stars must be 1-5', 422);
+  if (!stars) return fail('التقييم من 1 لـ5 نجوم', 422);
   const comment = str(data.comment, {max: 300});
   const ratee = thread.user_a === user.id ? thread.user_b : thread.user_a;
 
   const existing = await env.DB.prepare('SELECT id FROM ratings WHERE thread_id = ? AND rater_id = ?').bind(thread.id, user.id).first();
-  if (existing) return fail('you already rated this handover', 409);
+  if (existing) return fail('إنت قيّمت التسليم ده قبل كده', 409);
   await env.DB.batch([
     env.DB.prepare('INSERT INTO ratings (id, thread_id, rater_id, ratee_id, stars, comment, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .bind(uid('rat'), thread.id, user.id, ratee, Math.round(stars), comment, nowISO()),
@@ -340,14 +339,14 @@ export async function rateThread(ctx) {
 /* ---------------- notifications ---------------- */
 export async function listNotifications(ctx) {
   const {env, user} = ctx;
-  if (!user) return fail('sign in first', 401);
+  if (!user) return fail('لازم تدخل الأول', 401);
   const {results} = await env.DB.prepare('SELECT id, type, title, body, link, read, created_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 40').bind(user.id).all();
   return json({notifications: results || []});
 }
 
 export async function readNotifications(ctx) {
   const {env, user, request} = ctx;
-  if (!user) return fail('sign in first', 401);
+  if (!user) return fail('لازم تدخل الأول', 401);
   const {data} = await readJSON(request);
   const ids = Array.isArray(data?.ids) ? data.ids.filter(i => typeof i === 'string').slice(0, 50) : null;
   if (ids && ids.length) {
@@ -362,7 +361,7 @@ export async function readNotifications(ctx) {
 /* ---------------- admin ---------------- */
 export async function adminOverview(ctx) {
   const {env, user} = ctx;
-  if (!user || user.role !== 'admin') return fail('admins only', 403);
+  if (!user || user.role !== 'admin') return fail('ده للإدارة بس', 403);
   const [users, reports, open, closed, delivered, hidden] = await Promise.all([
     env.DB.prepare('SELECT COUNT(*) AS n FROM users').first(),
     env.DB.prepare('SELECT COUNT(*) AS n FROM reports').first(),
@@ -386,14 +385,14 @@ export async function adminOverview(ctx) {
 
 export async function adminModerate(ctx) {
   const {env, params, user, request} = ctx;
-  if (!user || user.role !== 'admin') return fail('admins only', 403);
+  if (!user || user.role !== 'admin') return fail('ده للإدارة بس', 403);
   const {data, error} = await readJSON(request);
   if (error) return fail(error, 400);
   const action = oneOf(data.action, ['hide', 'restore']);
-  if (!action) return fail('action must be hide or restore', 422);
+  if (!action) return fail('الإجراء لازم يكون إخفاء أو رجوع', 422);
   const note = str(data.note, {max: 200});
   const row = await env.DB.prepare('SELECT id FROM reports WHERE id = ?').bind(params.id).first();
-  if (!row) return fail('report not found', 404);
+  if (!row) return fail('البلاغ مش موجود', 404);
   await env.DB.batch([
     env.DB.prepare('UPDATE reports SET moderation = ? WHERE id = ?').bind(action === 'hide' ? 'hidden' : 'ok', row.id),
     env.DB.prepare('INSERT INTO moderation_log (id, admin_id, report_id, action, note, created_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -404,7 +403,7 @@ export async function adminModerate(ctx) {
 
 export async function adminUsers(ctx) {
   const {env, user} = ctx;
-  if (!user || user.role !== 'admin') return fail('admins only', 403);
+  if (!user || user.role !== 'admin') return fail('ده للإدارة بس', 403);
   const {results} = await env.DB.prepare(`
     SELECT u.id, u.handle, u.display_name, u.role, u.area, u.created_at, u.rating_sum, u.rating_count,
            (SELECT COUNT(*) FROM reports r WHERE r.user_id = u.id) AS reports
