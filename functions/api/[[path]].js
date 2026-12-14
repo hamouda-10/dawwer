@@ -2,6 +2,8 @@
 import * as auth from '../lib/handlers_auth.js';
 import * as social from '../lib/handlers_social.js';
 import * as geo from '../lib/handlers_geo.js';
+import * as admin from '../lib/handlers_admin.js';
+import * as adminauth from '../lib/handlers_adminauth.js';
 import {currentUser, fail, sameOrigin} from '../lib/util.js';
 import {ensureSchema} from '../lib/schema.js';
 
@@ -10,6 +12,16 @@ const ROUTES = [
   ['POST', ['auth', 'login'], auth.login, false],
   ['POST', ['auth', 'logout'], auth.logout, false],
   ['GET', ['auth', 'me'], auth.me, false],
+  ['PATCH', ['auth', 'me'], auth.patchMe, true],
+  ['GET', ['me', 'face'], auth.faceStatus, true],
+  ['POST', ['me', 'face'], auth.saveFace, true],
+  ['DELETE', ['me', 'face'], auth.deleteFace, true],
+  ['POST', ['me', 'face', 'check'], auth.checkFace, true],
+  ['POST', ['me', 'avatar'], auth.postAvatar, true],
+  ['DELETE', ['me', 'avatar'], auth.deleteAvatar, true],
+  ['GET', ['avatars', ':id'], auth.getAvatar, true],
+  ['GET', ['auth', 'google'], auth.googleStart, false],
+  ['GET', ['auth', 'google', 'callback'], auth.googleCallback, false],
 
   ['GET', ['stats'], auth.stats, false],
   ['GET', ['reports'], auth.listReports, false],
@@ -19,6 +31,8 @@ const ROUTES = [
   ['DELETE', ['reports', ':id'], auth.deleteReport, true],
   ['GET', ['reports', ':id', 'matches'], auth.reportMatches, true],
   ['POST', ['reports', ':id', 'claim'], social.claimReport, true],
+  ['POST', ['reports', ':id', 'thread'], social.openThread, true],
+  ['POST', ['reports', ':id', 'questions'], auth.addQuestions, true],
   ['GET', ['photos', ':id'], auth.getPhoto, false],
   ['GET', ['me', 'reports'], auth.myReports, true],
   ['GET', ['matches'], auth.myMatches, true],
@@ -26,6 +40,9 @@ const ROUTES = [
   ['GET', ['threads'], social.listThreads, true],
   ['GET', ['threads', ':id'], social.getThread, true],
   ['POST', ['threads', ':id', 'messages'], social.postMessage, true],
+  ['POST', ['threads', ':id', 'photo'], social.postChatPhoto, true],
+  ['GET', ['threads', ':id', 'photo', ':photoId'], social.getChatPhoto, true],
+  ['POST', ['threads', ':id', 'photo', ':photoId', 'proof'], social.markProof, true],
   ['POST', ['threads', ':id', 'handover'], social.startHandover, true],
   ['POST', ['threads', ':id', 'handover', 'confirm'], social.confirmHandover, true],
   ['POST', ['threads', ':id', 'rating'], social.rateThread, true],
@@ -39,9 +56,25 @@ const ROUTES = [
   ['GET', ['notifications'], social.listNotifications, true],
   ['POST', ['notifications', 'read'], social.readNotifications, true],
 
+  ['GET', ['admin', 'session'], adminauth.sessionInfo, false],
+  ['POST', ['admin', 'setup'], adminauth.setup, false],
+  ['POST', ['admin', 'login'], adminauth.login, false],
+  ['POST', ['admin', 'logout'], adminauth.logout, false],
+  ['POST', ['admin', 'password'], adminauth.changePassword, false],
   ['GET', ['admin', 'overview'], social.adminOverview, true],
-  ['GET', ['admin', 'users'], social.adminUsers, true],
-  ['POST', ['admin', 'reports', ':id'], social.adminModerate, true]
+  ['GET', ['admin', 'reports'], admin.adminReports, true],
+  ['POST', ['admin', 'reports', ':id'], admin.adminReportPatch, true],
+  ['DELETE', ['admin', 'reports', ':id'], admin.adminReportDelete, true],
+  ['GET', ['admin', 'users'], admin.adminUsers, true],
+  ['POST', ['admin', 'users', ':id'], admin.adminUserPatch, true],
+  ['DELETE', ['admin', 'users', ':id'], admin.adminUserDelete, true],
+  ['GET', ['admin', 'threads'], admin.adminThreads, true],
+  ['POST', ['admin', 'threads', ':id', 'close'], admin.adminThreadClose, true],
+  ['DELETE', ['admin', 'messages', ':id'], admin.adminMessageDelete, true],
+  ['GET', ['admin', 'content'], admin.adminContent, true],
+  ['POST', ['admin', 'content'], admin.adminContent, true],
+  ['GET', ['admin', 'audit'], admin.adminAudit, true],
+  ['GET', ['content'], admin.publicContent, false]
 ];
 
 function matchPath(pattern, parts) {

@@ -46,7 +46,7 @@
     this.btn.disabled = !!disabled;
     this.btn.classList.toggle('is-disabled', !!disabled);
     if (hint) this.btn.setAttribute('title', hint);
-    if (disabled) this.setValue('', true);
+    /* مش بنمسح القيمة هنا: التصفير بيحصل صريح في onGov/onCity، والمسح هنا كان بيضيّع القيم الراجعة من السيرفر */
   };
 
   Picker.prototype.setValue = function(v, silent){
@@ -104,6 +104,7 @@
       loading.hidden = true; list.hidden = false;
       self.setRows(rows || []);
       self.filter(self.panel.querySelector('.gp-search').value || '');
+      self.position();
     }).catch(err => {
       if (!self.panel) return;
       loading.hidden = true; list.hidden = true;
@@ -122,19 +123,32 @@
       this.panel.style.left = '';
       this.panel.style.width = '';
       this.panel.style.maxHeight = '60vh';
+      this.panel.style.top = '';
+      const l = this.panel.querySelector('.gp-list');
+      if (l) l.style.maxHeight = '';
       return;
     }
     const r = this.btn.getBoundingClientRect();
     const panel = this.panel;
+    const vh = window.innerHeight;
+    const W = Math.max(r.width, 320);
     panel.style.position = 'fixed';
-    panel.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 8 - Math.max(r.width, 300))) + 'px';
-    panel.style.width = Math.max(r.width, 300) + 'px';
-    const ph = Math.min(340, panel.scrollHeight || 320);
-    const below = window.innerHeight - r.bottom - 10;
-    const above = r.top - 10;
-    const openUp = below < Math.min(ph, 220) && above > below;
-    panel.style.maxHeight = Math.min(340, openUp ? above : below) + 'px';
-    panel.style.top = (openUp ? Math.max(8, r.top - Math.min(ph, above) - 6) : r.bottom + 6) + 'px';
+    panel.style.width = W + 'px';
+    panel.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 8 - W)) + 'px';
+    const below = vh - r.bottom - 12;
+    const above = r.top - 12;
+    const want = 380;                                   /* search + a full list */
+    const room = Math.max(below, above);
+    let h = Math.min(want, room);
+    h = Math.max(h, Math.min(300, vh - 24));            /* never a one-row stub */
+    h = Math.min(h, vh - 24);
+    const openUp = below < Math.min(want, 240) && above > below;
+    let top = openUp ? (r.top - h - 6) : (r.bottom + 6);
+    top = Math.max(8, Math.min(top, vh - h - 8));
+    panel.style.maxHeight = h + 'px';
+    panel.style.top = top + 'px';
+    const list = panel.querySelector('.gp-list');
+    if (list) list.style.maxHeight = Math.max(140, h - 78) + 'px';
   };
 
   Picker.prototype.close = function(){
@@ -201,6 +215,10 @@
     else if (e.key === 'Escape') { e.preventDefault(); this.close(); this.btn.focus({preventScroll:true}); }
   };
 
+  /* أي تنقّل بين الصفحات يقفل أي لوحة مفتوحة (اللوحة portal على body) */
+  window.addEventListener('hashchange', function(){ closeAll(null); });
+  window.DAWWER_CLOSE_PICKERS = closeAll;
+
   /* ---------- public API ---------- */
   const DAWWER = window.DAWWER = window.DAWWER || {};
 
@@ -230,6 +248,8 @@
     const c = new Picker(cityEl, {title:'المدينة / المركز', placeholder:'اختار المدينة', onChange: onCity, loader: loadCitiesForCurrent});
     const v = new Picker(vilEl, {title:'القرية / الحي', placeholder:'اختار القرية', onChange: null, loader: loadAreasForCurrent});
     let govs = [], cities = [], areas = [];
+    /* القيم الجاية من السيرفر لازم تتقري قبل أي تصفير */
+    const initial = {gov: (g.value || '').trim(), city: (c.value || '').trim(), village: (v.value || '').trim()};
     c.setDisabled(true, 'اختار المحافظة الأول');
     v.setDisabled(true, 'اختار المدينة الأول');
 
@@ -287,11 +307,39 @@
       } catch (e) {}
       if (opts.onChange) opts.onChange();
     }
+    /* تحميل المدن/القرى من غير ما نمسح القيمة المختارة (عشان الاسترجاع من السيرفر) */
+    async function fillCities(govName){
+      const hit = govs.find(x => x.name_ar === govName);
+      if (!hit) return [];
+      cities = (await API.get('/geo/cities?gov=' + hit.id)).cities;
+      const names = cities.map(x => x.name_ar);
+      c.setRows(names);
+      c.setDisabled(false);
+      return names;
+    }
+    async function fillAreas(govName, cityName){
+      const hit = govs.find(x => x.name_ar === govName);
+      if (!hit) return [];
+      const all = (await API.get('/geo/cities?gov=' + hit.id)).cities;
+      const city = all.find(x => x.name_ar === cityName);
+      if (!city) return [];
+      areas = (await API.get('/geo/areas?city=' + city.id)).areas;
+      const names = areas.map(x => x.name_ar);
+      v.setRows(names);
+      v.setDisabled(false);
+      return names;
+    }
+
     (async () => {
+      const gv = initial.gov, cv = initial.city, vv = initial.village;
       try {
         await loadGovs();
-        if (g.value) await onGov(g.value);
-        if (c.value) await onCity(c.value);
+        if (!gv || !govs.some(x => x.name_ar === gv)) return;
+        await fillCities(gv);
+        if (!cv) return;
+        c.setValue(cv, true);
+        await fillAreas(gv, cv);
+        if (vv) v.setValue(vv, true);
       } catch (e) {}
     })();
     return {gov:g, city:c, village:v};

@@ -214,7 +214,7 @@ views.thread = {
         <a href="#/messages" class="btn btn-ghost btn-sm" style="margin-bottom:14px">${icon('arrow')} ${t('msgs_title')}</a>
         <div class="thread">
           <div class="thread-head">
-            <span class="avatar">${esc((data.other.display_name || 'D').slice(0, 1))}</span>
+            ${data.other.avatar ? `<img class="avatar avatar-img" src="${esc(data.other.avatar)}" alt="" />` : `<span class="avatar">${esc((data.other.display_name || 'D').slice(0, 1))}</span>`}
             <div style="flex:1">
               <b style="font-size:15px">${esc(data.other.display_name)}</b>
               <div class="hint">${esc(data.other_report ? data.other_report.title : '')}${data.other.rating ? ` · ★ ${data.other.rating}` : ''}</div>
@@ -448,10 +448,16 @@ views.profile = {
 
         <div class="form-card" style="margin-top:20px;display:grid;gap:14px">
           <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
-            <div style="width:56px;height:56px;border-radius:50%;background:var(--teal,#12433f);color:#fff;display:grid;place-items:center;font-weight:800;font-size:20px">${esc((u.display_name || u.handle || '?').trim().charAt(0))}</div>
-            <div style="min-width:0">
+            ${u.avatar
+              ? `<img class="avatar avatar-img" id="pAvatar" style="width:64px;height:64px" src="${esc(u.avatar)}" alt="" />`
+              : `<div class="avatar avatar-letter" style="width:64px;height:64px;font-size:22px">${esc((u.display_name || u.handle || '?').trim().charAt(0))}</div>`}
+            <div style="min-width:0;flex:1">
               <b style="font-size:17px;display:block">${esc(u.display_name)}</b>
               <span class="hint" dir="ltr">@${esc(u.handle)}${u.email ? ' · ' + esc(u.email) : ''}</span>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <a class="btn btn-ghost btn-sm" href="#/face">${icon('camera')} ${LANG === 'ar' ? (u.avatar ? 'غيّر الصورة' : 'حطّ صورة') : 'Change photo'}</a>
+              ${u.avatar ? `<button class="btn btn-ghost btn-sm" id="avatarDelete" style="color:var(--rust)">${LANG === 'ar' ? 'احذف الصورة' : 'Delete photo'}</button>` : ''}
             </div>
           </div>
 
@@ -543,6 +549,17 @@ views.profile = {
         if (msg) msg.innerHTML = `<span style="color:var(--rust);font-weight:700">${esc(e.message || t('error_generic'))}</span>`;
         save.disabled = false;
       }
+    });
+    const ad = $('#avatarDelete');
+    if (ad) ad.addEventListener('click', async () => {
+      if (!confirm(LANG === 'ar' ? 'هتحذف صورة حسابك نهائيًا. متأكد؟' : 'Delete your profile photo?')) return;
+      ad.disabled = true;
+      try {
+        const res = await API.del('/me/avatar');
+        if (res && res.user) Store.user = res.user;
+        toast(LANG === 'ar' ? 'الصورة اتحذفت' : 'Photo deleted');
+        render();
+      } catch (e) { ad.disabled = false; toast(e.message || 'حصلت مشكلة'); }
     });
     const fd = $('#faceDelete');
     if (fd) fd.addEventListener('click', async () => {
@@ -992,7 +1009,7 @@ views.face = {
         <div class="form-card" style="margin-top:18px;display:grid;gap:14px">
           <div class="face-consent">
             <b>${LANG === 'ar' ? 'موافقة صريحة' : 'Consent'}</b>
-            <p class="hint">${LANG === 'ar' ? 'التحقق ده على مستوى المنتج بس — يعني بيساعد يقلل الانتحال، ومش تحقق هوية حكومي ولا بياخد مكانه. بنخزّن وصف رياضي لوشك (أرقام) على السيرفر، ومش بنخزّن الصورة. تقدر تحذف البيانات في أي وقت من صفحة حسابك، والبيانات مش بتظهر لأي حد ولا في أي API عام.' : 'Product-level check only, not government ID.'}</p>
+            <p class="hint">${LANG === 'ar' ? 'التحقق ده على مستوى المنتج بس — يعني بيساعد يقلل الانتحال، ومش تحقق هوية حكومي ولا بياخد مكانه. بنخزّن وصف رياضي لوشك (أرقام) على السيرفر. وكمان بنحفظ اللقطة اللي بتاخدها كصورة لحسابك (مربعة ومصغّرة، أقصى حاجة 320 كيلوبايت) وبتظهر للناس اللي بتتكلم معاهم في المحادثات. تقدر تحذف صورة الحساب أو بيانات الوش في أي وقت من صفحة حسابك، والصورة مش بتتقدّم من رابط عام مفتوح — لازم تكون داخل بحساب.' : 'Product-level check only, not government ID. Your capture is also saved as your account photo (square, max 320 KB) and shown to people you chat with. You can delete it anytime from your account page; it is served only to signed-in users.'}</p>
             <label class="face-check"><input type="checkbox" id="faceConsent" ${mode === 'test' ? 'checked' : ''} /> <span>${LANG === 'ar' ? 'موافق على استخدام الكاميرا وتخزين وصف الوش' : 'I agree'}</span></label>
           </div>
 
@@ -1052,6 +1069,9 @@ views.face = {
               retryBtn.hidden = false;
             } else {
               await API.post('/me/face', {descriptor, consent: true});
+              if (pending && pending.avatar) {
+                try { const r = await API.post('/me/avatar', {dataUrl: pending.avatar}); if (r && r.user) Store.user = r.user; } catch (e) {}
+              }
               toast('وشك اتسجل');
               location.hash = '#/profile';
             }
@@ -1074,7 +1094,7 @@ views.face = {
     if (captureBtn) captureBtn.addEventListener('click', () => {
       const shot = ctrl && ctrl.capture();
       if (!shot) { statusEl.textContent = 'مفيش وش واضح، جرّب تاني في نور أحسن.'; return; }
-      pending = shot.descriptor;
+      pending = {descriptor: shot.descriptor, avatar: shot.avatar};
       if (shot.snapshot) { preview.src = shot.snapshot; preview.hidden = false; }
       captureBtn.hidden = true;
       useBtn.hidden = false;
@@ -1084,7 +1104,8 @@ views.face = {
     if (useBtn) useBtn.addEventListener('click', async () => {
       if (!pending) return;
       useBtn.disabled = true;
-      const descriptor = pending;
+      const descriptor = pending.descriptor;
+      const avatarShot = pending.avatar;
       statusEl.textContent = 'بنتأكد من الوش…';
       try {
         if (mode === 'test') {
@@ -1094,7 +1115,10 @@ views.face = {
             : `<b style="color:var(--rust)">الوش ده مش مطابق للوش المسجل (فرق ${res.distance})</b>`;
         } else {
           await API.post('/me/face', {descriptor, consent: true});
-          toast('وشك اتسجل');
+          if (avatarShot) {
+            try { const r = await API.post('/me/avatar', {dataUrl: avatarShot}); if (r && r.user) Store.user = r.user; } catch (e) {}
+          }
+          toast('وشك اتسجل وصورتك اتحفظت');
           location.hash = '#/profile';
           return;
         }

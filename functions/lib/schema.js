@@ -58,7 +58,29 @@ const DDL = [
   `CREATE TABLE IF NOT EXISTS geo_meta (k TEXT PRIMARY KEY, v TEXT)`,
   `ALTER TABLE reports ADD COLUMN gov TEXT`,
   `ALTER TABLE reports ADD COLUMN city TEXT`,
-  `ALTER TABLE reports ADD COLUMN village TEXT`
+  `ALTER TABLE reports ADD COLUMN village TEXT`,
+  `ALTER TABLE users ADD COLUMN email TEXT`,
+  `ALTER TABLE users ADD COLUMN google_sub TEXT`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google ON users(google_sub)`,
+  `ALTER TABLE users ADD COLUMN gov TEXT`,
+  `ALTER TABLE users ADD COLUMN city TEXT`,
+  `ALTER TABLE users ADD COLUMN village TEXT`,
+  `ALTER TABLE threads ADD COLUMN verified INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE messages ADD COLUMN photo_id TEXT`,
+  `CREATE TABLE IF NOT EXISTS chat_photos (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, user_id TEXT NOT NULL, mime TEXT NOT NULL, bytes INTEGER NOT NULL, data TEXT NOT NULL, proof INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_chat_photos_thread ON chat_photos(thread_id)`,
+  `ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE users ADD COLUMN face_descriptor TEXT`,
+  `ALTER TABLE users ADD COLUMN face_consent_at TEXT`,
+  `ALTER TABLE users ADD COLUMN face_verified_at TEXT`,
+  `ALTER TABLE users ADD COLUMN avatar_at TEXT`,
+  `CREATE TABLE IF NOT EXISTS avatars (user_id TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes INTEGER NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS site_content (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS audit_log (id TEXT PRIMARY KEY, admin_id TEXT, action TEXT NOT NULL, target TEXT, detail TEXT, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS admin_users (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, salt TEXT NOT NULL, iterations INTEGER NOT NULL DEFAULT 25000, disabled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS admin_sessions (token_hash TEXT PRIMARY KEY, admin_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, ip TEXT)`,
+  `CREATE TABLE IF NOT EXISTS admin_audit (id TEXT PRIMARY KEY, action TEXT NOT NULL, detail TEXT, ip TEXT, created_at TEXT NOT NULL)`
 ];
 
 let ready = null;

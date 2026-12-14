@@ -3,7 +3,7 @@
 export const JSON_HEADERS = {'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store'};
 
 export function json(data, status = 200, extra = {}) {
-  return new Response(JSON.stringify(data), {status, headers: {...JSON_HEADERS, ...extra}});
+  return new Response(JSON.stringify(data), {status, headers: {...JSON_HEADERS, 'cache-control': 'no-store', ...extra}});
 }
 export function fail(message, status = 400, extra = {}) {
   return json({error: message}, status, extra);
@@ -156,9 +156,10 @@ export async function currentUser(env, request) {
   const token = readCookie(request, SESSION_COOKIE);
   if (!token) return null;
   const tokenHash = await sha256Hex(token);
-  const row = await env.DB.prepare(`SELECT u.id, u.handle, u.display_name, u.role, u.area, u.notify, u.rating_sum, u.rating_count, u.created_at, s.expires_at
+  const row = await env.DB.prepare(`SELECT u.id, u.handle, u.display_name, u.role, u.area, u.notify, u.rating_sum, u.rating_count, u.created_at, u.gov, u.city, u.village, u.email, u.google_sub, u.disabled, u.avatar_at, s.expires_at
       FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).bind(tokenHash).first();
   if (!row) return null;
+  if (row.disabled) return null;
   if (new Date(row.expires_at).getTime() < Date.now()) {
     await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash).run();
     return null;
@@ -171,7 +172,9 @@ export function publicUser(row) {
   const avg = row.rating_count ? Math.round((row.rating_sum / row.rating_count) * 10) / 10 : null;
   return {
     id: row.id, handle: row.handle, display_name: row.display_name, role: row.role,
-    area: row.area || null, rating: avg, rating_count: row.rating_count || 0, created_at: row.created_at
+    area: row.area || null, gov: row.gov || null, city: row.city || null, village: row.village || null, email: row.email || null,
+    avatar: row.avatar_at ? '/api/avatars/' + encodeURIComponent(row.id) + '?v=' + encodeURIComponent(row.avatar_at) : null,
+    rating: avg, rating_count: row.rating_count || 0, created_at: row.created_at
   };
 }
 

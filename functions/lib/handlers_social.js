@@ -10,6 +10,52 @@ async function reportRow(env, id) {
   return env.DB.prepare(`SELECT r.*, (SELECT p.id FROM photos p WHERE p.report_id = r.id ORDER BY p.position LIMIT 1) AS photo_id FROM reports r WHERE r.id = ?`).bind(id).first();
 }
 
+/* ---------------- open a chat without answering questions ---------------- */
+export async function openThread(ctx) {
+  const {env, params, user, request} = ctx;
+  if (!user) return fail('لازم تدخل الأول', 401);
+  const rl = await rateLimit(env, 'open:' + user.id, 60, 3600);
+  if (!rl.ok) return fail('محاولات كتير، استنى شوية', 429);
+
+  let data = {};
+  try { const parsed = await readJSON(request); data = parsed.data || {}; } catch (e) {}
+  const myReportId = str(data.my_report_id, {max: 40});
+
+  const target = await reportRow(env, params.id);
+  if (!target) return fail('البلاغ مش موجود', 404);
+  if (target.user_id === user.id) return fail('ده بلاغك إنت — تقدر تديره من صفحة بلاغك', 400);
+  if (target.status === 'closed') return fail('البلاغ ده اتقفل خلاص', 409);
+
+  let mine = null;
+  if (myReportId) {
+    mine = await env.DB.prepare('SELECT * FROM reports WHERE id = ? AND user_id = ?').bind(myReportId, user.id).first();
+  }
+  if (!mine) {
+    const {results} = await env.DB.prepare("SELECT * FROM reports WHERE user_id = ? AND kind != ? AND status != 'closed' ORDER BY created_at DESC LIMIT 50").bind(user.id, target.kind).all();
+    let best = null;
+    for (const row of results || []) {
+      const m = scorePair(row, target);
+      if (!best || m.score > best.score) best = {row, score: m.score};
+    }
+    mine = best ? best.row : null;
+  }
+  if (!mine) return fail('اعمل بلاغ عن حاجتك الأول عشان تقدر تتكلم مع صاحب البلاغ', 422);
+
+  const existing = await env.DB.prepare('SELECT * FROM threads WHERE (report_id = ? AND other_report_id = ?) OR (report_id = ? AND other_report_id = ?)')
+    .bind(mine.id, target.id, target.id, mine.id).first();
+  if (existing) return json({thread_id: existing.id, existing: true, verified: !!existing.verified});
+
+  const score = scorePair(mine, target).score;
+  const id = uid('thr');
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO threads (id, report_id, other_report_id, user_a, user_b, score, status, created_at, last_message_at, read_a, read_b, verified)
+      VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, 0)`)
+      .bind(id, mine.id, target.id, mine.user_id, target.user_id, score, nowISO(), nowISO(), nowISO(), nowISO()),
+  ]);
+  await notify(env, target.user_id, {type: 'chat', title: 'حد عايز يكلمك على بلاغك', body: target.title, link: '#/thread/' + id});
+  return json({thread_id: id, created: true, verified: false});
+}
+
 /* ---------------- claim / verify ownership ---------------- */
 export async function claimReport(ctx) {
   const {env, params, user, request} = ctx;
@@ -23,15 +69,15 @@ export async function claimReport(ctx) {
   const myReportId = str(data.my_report_id, {max: 40});
 
   const target = await reportRow(env, params.id);
-  if (!target) return fail('report not found', 404);
-  if (target.user_id === user.id) return fail('this is your own report', 400);
-  if (target.status !== 'open') return fail('this report is already in a handover', 409);
+  if (!target) return fail('البلاغ مش موجود', 404);
+  if (target.user_id === user.id) return fail('ده بلاغك إنت — مش محتاج تثبت ملكيته', 400);
+  if (target.status !== 'open') return fail('البلاغ ده اتقفل أو التسليم بدأ خلاص', 409);
 
   const {results: qs} = await env.DB.prepare('SELECT prompt, answer_hash, salt, position FROM report_questions WHERE report_id = ? ORDER BY position').bind(target.id).all();
   const questions = qs || [];
   for (let i = 0; i < questions.length; i++) {
     const ok = await verifyAnswer(answers[i] || '', questions[i].salt, questions[i].answer_hash);
-    if (!ok) return fail('answers did not match', 403);
+    if (!ok) return fail('الإجابات مش مطابقة', 403);
   }
 
   let mine = null;
@@ -50,14 +96,17 @@ export async function claimReport(ctx) {
 
   const existing = await env.DB.prepare('SELECT * FROM threads WHERE (report_id = ? AND other_report_id = ?) OR (report_id = ? AND other_report_id = ?)')
     .bind(mine.id, target.id, target.id, mine.id).first();
-  if (existing) return json({thread_id: existing.id, existing: true});
+  if (existing) {
+    await env.DB.prepare('UPDATE threads SET verified = 1 WHERE id = ?').bind(existing.id).run();
+    return json({thread_id: existing.id, existing: true, verified: true});
+  }
 
   const score = scorePair(mine, target).score;
   const id = uid('thr');
   const a = mine.user_id, b = target.user_id;
   await env.DB.batch([
-    env.DB.prepare(`INSERT INTO threads (id, report_id, other_report_id, user_a, user_b, score, status, created_at, last_message_at, read_a, read_b)
-      VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`)
+    env.DB.prepare(`INSERT INTO threads (id, report_id, other_report_id, user_a, user_b, score, status, created_at, last_message_at, read_a, read_b, verified)
+      VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, 1)`)
       .bind(id, mine.id, target.id, a, b, score, nowISO(), nowISO(), nowISO(), nowISO()),
     env.DB.prepare('INSERT INTO messages (id, thread_id, user_id, kind, body, created_at) VALUES (?, ?, NULL, ?, ?, ?)')
       .bind(uid('msg'), id, 'system', 'Ownership verified — a private chat is open.', nowISO())
@@ -104,9 +153,9 @@ export async function getThread(ctx) {
   const {thread, error} = await loadThread(env, params.id, user);
   if (error) return error;
 
-  const {results: msgs} = await env.DB.prepare('SELECT id, user_id, kind, body, created_at FROM messages WHERE thread_id = ? ORDER BY created_at LIMIT 400').bind(thread.id).all();
+  const {results: msgs} = await env.DB.prepare('SELECT id, user_id, kind, body, created_at, photo_id FROM messages WHERE thread_id = ? ORDER BY created_at LIMIT 400').bind(thread.id).all();
   const otherId = thread.user_a === user.id ? thread.user_b : thread.user_a;
-  const other = await env.DB.prepare('SELECT id, handle, display_name, rating_sum, rating_count, created_at FROM users WHERE id = ?').bind(otherId).first();
+  const other = await env.DB.prepare('SELECT id, handle, display_name, rating_sum, rating_count, created_at, avatar_at FROM users WHERE id = ?').bind(otherId).first();
   const otherReportId = thread.user_a === user.id ? thread.other_report_id : thread.report_id;
   const myReportId = thread.user_a === user.id ? thread.report_id : thread.other_report_id;
   const otherReport = await reportRow(env, otherReportId);
@@ -118,7 +167,7 @@ export async function getThread(ctx) {
   return json({
     thread: {
       id: thread.id, status: thread.status, score: thread.score, created_at: thread.created_at,
-      handover_code: thread.handover_code, delivered_at: thread.delivered_at,
+      handover_code: thread.handover_code, delivered_at: thread.delivered_at, verified: !!thread.verified,
       i_am_a: thread.user_a === user.id
     },
     other: publicUser(other),
@@ -127,6 +176,68 @@ export async function getThread(ctx) {
     messages: msgs || [],
     ratings: ratings || []
   });
+}
+
+/* ---------------- photos inside a chat (private to the two sides) ---------------- */
+const MAX_PHOTO_BYTES = 320 * 1024;
+
+export async function postChatPhoto(ctx) {
+  const {env, params, user, request} = ctx;
+  if (!user) return fail('لازم تدخل الأول', 401);
+  const {thread, error} = await loadThread(env, params.id, user);
+  if (error) return error;
+  if (thread.status === 'delivered') return fail('المحادثة دي اتقفلت', 409);
+  const rl = await rateLimit(env, 'photo:' + user.id, 30, 900);
+  if (!rl.ok) return fail('صور كتير في وقت قصير، استنى شوية', 429);
+
+  const {data, error: jerr} = await readJSON(request);
+  if (jerr) return fail(jerr, 400);
+  const raw = typeof data.dataUrl === 'string' ? data.dataUrl : '';
+  const m = raw.match(/^data:(image\/(png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!m) return fail('الملف لازم يكون صورة (JPG/PNG/WebP)', 422);
+  const mime = m[1] === 'image/jpg' ? 'image/jpeg' : m[1];
+  const b64 = m[3];
+  const bytes = Math.floor(b64.length * 3 / 4);
+  if (bytes > MAX_PHOTO_BYTES) return fail('الصورة كبيرة — أقصى حجم 320 كيلوبايت، صغّرها وجرّب تاني', 413);
+
+  const pid = uid('cph');
+  const mid = uid('msg');
+  const at = nowISO();
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO chat_photos (id, thread_id, user_id, mime, bytes, data, proof, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)')
+      .bind(pid, thread.id, user.id, mime, bytes, b64, at),
+    env.DB.prepare("INSERT INTO messages (id, thread_id, user_id, kind, body, created_at, photo_id) VALUES (?, ?, ?, 'photo', ?, ?, ?)")
+      .bind(mid, thread.id, user.id, '[صورة]', at, pid),
+    env.DB.prepare('UPDATE threads SET last_message_at = ?, read_' + (thread.user_a === user.id ? 'a' : 'b') + ' = ? WHERE id = ?').bind(at, at, thread.id)
+  ]);
+  const other = thread.user_a === user.id ? thread.user_b : thread.user_a;
+  await notify(env, other, {type: 'message', title: 'صورة جديدة في المحادثة', body: 'بعتلك صورة', link: '#/thread/' + thread.id});
+  return json({message: {id: mid, user_id: user.id, kind: 'photo', body: '[صورة]', photo_id: pid, created_at: at}}, 201);
+}
+
+export async function getChatPhoto(ctx) {
+  const {env, params, user} = ctx;
+  if (!user) return fail('لازم تدخل الأول', 401);
+  const {thread, error} = await loadThread(env, params.id, user);
+  if (error) return error;
+  const row = await env.DB.prepare('SELECT * FROM chat_photos WHERE id = ? AND thread_id = ?').bind(params.photoId, thread.id).first();
+  if (!row) return fail('الصورة مش موجودة', 404);
+  const bin = Uint8Array.from(atob(row.data), c => c.charCodeAt(0));
+  return new Response(bin, {headers: {'content-type': row.mime, 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff'}});
+}
+
+export async function markProof(ctx) {
+  const {env, params, user} = ctx;
+  if (!user) return fail('لازم تدخل الأول', 401);
+  const {thread, error} = await loadThread(env, params.id, user);
+  if (error) return error;
+  const row = await env.DB.prepare('SELECT * FROM chat_photos WHERE id = ? AND thread_id = ?').bind(params.photoId, thread.id).first();
+  if (!row) return fail('الصورة مش موجودة', 404);
+  if (row.user_id === user.id) return fail('متقدرش تعلّم على صورتك إنها دليل — دي بتتعلّم من الطرف التاني', 422);
+  await env.DB.prepare('UPDATE chat_photos SET proof = 1 WHERE id = ?').bind(row.id).run();
+  await env.DB.prepare("INSERT INTO messages (id, thread_id, user_id, kind, body, created_at) VALUES (?, ?, ?, 'system', ?, ?)")
+    .bind(uid('msg'), thread.id, user.id, 'تم تعليم صورة كدليل على الملكية', nowISO()).run();
+  return json({ok: true});
 }
 
 export async function postMessage(ctx) {
@@ -176,15 +287,27 @@ export async function confirmHandover(ctx) {
   const {data, error: jerr} = await readJSON(request);
   if (jerr) return fail(jerr, 400);
   const code = str(data.code, {max: 20});
-  if (!code || !thread.handover_code) return fail('no handover code yet', 422);
-  if (code.trim().toUpperCase() !== thread.handover_code.toUpperCase()) return fail('wrong handover code', 403);
+  if (!code || !thread.handover_code) return fail('لسه مفيش كود تسليم', 422);
+  if (code.trim().toUpperCase() !== thread.handover_code.toUpperCase()) return fail('كود التسليم غلط', 403);
+
+  /* face check at handover: whoever is confirming must match their enrolled face */
+  const me = await env.DB.prepare('SELECT face_descriptor FROM users WHERE id = ?').bind(user.id).first();
+  if (me && me.face_descriptor) {
+    const desc = Array.isArray(data.descriptor) ? data.descriptor : null;
+    if (!desc || desc.length !== 128) return fail('لازم تأكد وشك قبل تأكيد التسليم — افتح صفحة التحقق وجرّب تاني', 428);
+    const stored = JSON.parse(me.face_descriptor);
+    let sum = 0;
+    for (let i = 0; i < 128; i++) { const d = (stored[i] || 0) - (Number(desc[i]) || 0); sum += d * d; }
+    const distance = Math.sqrt(sum);
+    if (distance >= 0.6) return fail('الوش مش مطابق للمسجل — جرّب تاني', 403);
+  }
 
   const at = nowISO();
   await env.DB.batch([
     env.DB.prepare("UPDATE threads SET status = 'delivered', delivered_at = ?, handover_by = ?, last_message_at = ? WHERE id = ?").bind(at, user.id, at, thread.id),
     env.DB.prepare("UPDATE reports SET status = 'closed', closed_at = ? WHERE id IN (?, ?)").bind(at, thread.report_id, thread.other_report_id),
     env.DB.prepare("INSERT INTO messages (id, thread_id, user_id, kind, body, created_at) VALUES (?, ?, NULL, 'system', ?, ?)")
-      .bind(uid('msg'), thread.id, 'Handover confirmed. Both reports are closed.', at)
+      .bind(uid('msg'), thread.id, 'تم تأكيد التسليم واتقفل البلاغين.', at)
   ]);
   const other = thread.user_a === user.id ? thread.user_b : thread.user_a;
   await notify(env, other, {type: 'handover', title: 'تم تأكيد التسليم', body: 'البلاغ اتقفل بعد التسليم', link: '#/thread/' + thread.id});

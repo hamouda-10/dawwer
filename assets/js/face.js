@@ -57,7 +57,7 @@
     const onError = opts.onError;
     const onReady = opts.onReady || function(){};
     let stream = null, raf = null, stopped = false, paused = false;
-    let latest = null, lastSnapshot = null;
+    let latest = null, lastSnapshot = null, latestBox = null;
 
     const say = (msg) => { if (statusEl) statusEl.textContent = msg; };
 
@@ -78,6 +78,27 @@
         c.height = video.videoHeight || 480;
         c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
         return c.toDataURL('image/jpeg', 0.72);
+      } catch (e) { return null; }
+    }
+
+    /* صورة الحساب: مربعة، مقصوصة حوالين الوش، 320×320، أقل من 320 كيلوبايت */
+    function avatarCrop(box){
+      try {
+        const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
+        if (!box) return null;
+        const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+        let side = Math.min(Math.min(vw, vh), box.width * 2.15);
+        side = Math.max(side, Math.min(vw, vh) * 0.35);
+        let sx = cx - side / 2, sy = cy - side / 2;
+        sx = Math.max(0, Math.min(sx, vw - side));
+        sy = Math.max(0, Math.min(sy, vh - side));
+        const c = document.createElement('canvas');
+        c.width = 320; c.height = 320;
+        c.getContext('2d').drawImage(video, sx, sy, side, side, 0, 0, 320, 320);
+        let q = 0.86;
+        let url = c.toDataURL('image/jpeg', q);
+        while (url.length > 300 * 1024 && q > 0.4) { q -= 0.1; url = c.toDataURL('image/jpeg', q); }
+        return url.length > 300 * 1024 ? null : url;
       } catch (e) { return null; }
     }
 
@@ -134,6 +155,7 @@
             else if (eyes < 0.13) { latest = null; onReady(false); say('افتح عينك واستقبل الكاميرا.'); }
             else {
               latest = Array.from(res.descriptor);
+              latestBox = {x: box.x, y: box.y, width: box.width, height: box.height};
               onReady(true);
               say('تمام — دوس "التقط الصورة".');
             }
@@ -152,8 +174,9 @@
       capture(){
         if (!latest) return null;
         lastSnapshot = snapshot();
+        const avatar = avatarCrop(latestBox);
         paused = true;
-        return {descriptor: latest, snapshot: lastSnapshot};
+        return {descriptor: latest, snapshot: lastSnapshot, avatar};
       },
       resume(){
         paused = false;

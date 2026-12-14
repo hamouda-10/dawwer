@@ -49,6 +49,9 @@ export async function register(ctx) {
   const display = str(data.display_name, {min: 2, max: 40});
   const password = typeof data.password === 'string' ? data.password : '';
   const area = data.area ? oneOf(data.area, ['mohandessin','downtown','nasr','maadi','zamalek','heliopolis','dokki','october','zayed','madinaty','tagamoa','giza','shubra','alexandria']) : null;
+  const gov = str(data.gov, {max: 80});
+  const city = str(data.city, {max: 80});
+  const village = str(data.village, {max: 80});
 
   if (!handle || !/^[a-z0-9_.-]+$/i.test(handle)) return fail('handle must be 3-24 letters, numbers, dot, dash or underscore', 422);
   if (!display) return fail('display name is required', 422);
@@ -61,8 +64,8 @@ export async function register(ctx) {
   const role = (count?.n || 0) === 0 ? 'admin' : 'user';
   const id = uid('usr');
   const passwordHash = await hashPassword(password);
-  await env.DB.prepare('INSERT INTO users (id, handle, display_name, password_hash, role, area, notify, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)')
-    .bind(id, handle.toLowerCase(), display, passwordHash, role, area, nowISO(), nowISO()).run();
+  await env.DB.prepare('INSERT INTO users (id, handle, display_name, password_hash, role, area, notify, created_at, last_seen_at, gov, city, village) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)')
+    .bind(id, handle.toLowerCase(), display, passwordHash, role, area, nowISO(), nowISO(), gov, city, village).run();
   const token = await createSession(env, id, request);
   const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
   return json({user: publicUser(user), first_admin: role === 'admin'}, 201, {'set-cookie': sessionCookie(token)});
@@ -81,7 +84,8 @@ export async function login(ctx) {
   if (!rlIp.ok || !rlUser.ok) return fail('too many attempts, wait a few minutes', 429);
 
   const user = await env.DB.prepare('SELECT * FROM users WHERE handle = ?').bind(handle.toLowerCase()).first();
-  if (!user) return fail('wrong handle or password', 401);
+  if (!user) return fail('الاسم أو كلمة السر غلط', 401);
+  if (user.disabled) return fail('الحساب ده موقوف، كلّم الإدارة', 403);
   const ok = await verifyPassword(password, user.password_hash);
   if (!ok) return fail('wrong handle or password', 401);
   await env.DB.prepare('UPDATE users SET last_seen_at = ? WHERE id = ?').bind(nowISO(), user.id).run();
@@ -132,6 +136,32 @@ export async function listReports(ctx) {
   const rows = results || [];
   const nextCursor = rows.length > limit ? rows[limit - 1].created_at : null;
   return json({reports: rows.slice(0, limit).map(publicReport), next_cursor: nextCursor});
+}
+
+export async function addQuestions(ctx) {
+  const {env, params, user, request} = ctx;
+  if (!user) return fail('لازم تدخل الأول', 401);
+  const row = await env.DB.prepare('SELECT * FROM reports WHERE id = ?').bind(params.id).first();
+  if (!row) return fail('البلاغ مش موجود', 404);
+  if (row.user_id !== user.id) return fail('ده مش بلاغك', 403);
+  const {data, error} = await readJSON(request);
+  if (error) return fail(error, 400);
+  const list = Array.isArray(data.questions) ? data.questions.slice(0, 3) : [];
+  const clean = [];
+  for (const q of list) {
+    const prompt = str(q.prompt, {min: 5, max: 120});
+    const answer = str(q.answer, {min: 2, max: 120});
+    if (prompt && answer) clean.push({prompt, answer});
+  }
+  if (clean.length < 2) return fail('لازم سؤالين على الأقل بإجاباتهم', 422);
+  await env.DB.prepare('DELETE FROM report_questions WHERE report_id = ?').bind(row.id).run();
+  let pos = 0;
+  for (const q of clean) {
+    const salt = randomToken(12);
+    await env.DB.prepare('INSERT INTO report_questions (id, report_id, prompt, answer_hash, salt, position) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(uid('q'), row.id, q.prompt, await hashAnswer(q.answer, salt), salt, pos++).run();
+  }
+  return json({ok: true, count: clean.length});
 }
 
 export async function getReport(ctx) {
@@ -185,7 +215,8 @@ export async function createReport(ctx) {
     const answer = str(q.answer, {min: 2, max: 120});
     if (prompt && answer) cleanQuestions.push({prompt, answer});
   }
-  if (!cleanQuestions.length) return fail('at least one ownership question is required', 422);
+  if (!cleanQuestions.length) return fail('لازم سؤال تحقق واحد على الأقل', 422);
+  if (kind === 'found' && cleanQuestions.length < 2) return fail('بلاغ العثور لازم سؤالين تحقق على الأقل عشان صاحبه يقدر يثبته', 422);
 
   const photos = Array.isArray(data.photos) ? data.photos.slice(0, 2) : [];
   const cleanPhotos = [];
@@ -317,6 +348,209 @@ export async function getPhoto(ctx) {
   });
 }
 
+export async function patchMe(ctx) {
+  const {env, user, request} = ctx;
+  if (!user) return fail('login required', 401);
+  const {data, error} = await readJSON(request);
+  if (error) return fail(error, 400);
+  const display = str(data.display_name, {min: 2, max: 40}) || user.display_name;
+  const gov = str(data.gov, {max: 80}) || user.gov || null;
+  const city = str(data.city, {max: 80}) || user.city || null;
+  const village = str(data.village, {max: 80}) || user.village || null;
+  await env.DB.prepare('UPDATE users SET display_name = ?, gov = ?, city = ?, village = ? WHERE id = ?')
+    .bind(display, gov, city, village, user.id).run();
+  const row = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first();
+  return json({user: publicUser(row)});
+}
+
+/* ---------------- profile picture (stored in D1, served only to signed-in users) ---------------- */
+const AVATAR_MAX_BYTES = 320 * 1024;
+
+export async function postAvatar(ctx) {
+  const {env, user, request} = ctx;
+  if (!user) return fail('لازم تدخل الأول', 401);
+  const rl = await rateLimit(env, 'avatar:' + user.id, 12, 900);
+  if (!rl.ok) return fail('محاولات كتير، استنى شوية وجرّب تاني', 429);
+  const {data, error} = await readJSON(request);
+  if (error) return fail(error, 400);
+  const raw = typeof data.dataUrl === 'string' ? data.dataUrl : '';
+  const m = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/.exec(raw);
+  if (!m) return fail('الصورة مش مقبولة، جرّب تصوير تاني', 400);
+  const mime = m[1] === 'jpg' ? 'image/jpeg' : 'image/' + m[1];
+  const b64 = m[2].replace(/\s+/g, '');
+  const bytes = Math.floor(b64.length * 3 / 4);
+  if (bytes > AVATAR_MAX_BYTES) return fail('الصورة كبيرة أوي، جرّب تصوير تاني', 413);
+  if (bytes < 800) return fail('الصورة فاضية، جرّب تصوير تاني', 400);
+  const now = nowISO();
+  await env.DB.prepare(`INSERT INTO avatars (user_id, mime, bytes, data, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET mime = excluded.mime, bytes = excluded.bytes, data = excluded.data, updated_at = excluded.updated_at`)
+    .bind(user.id, mime, bytes, b64, now).run();
+  await env.DB.prepare('UPDATE users SET avatar_at = ? WHERE id = ?').bind(now, user.id).run();
+  const row = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first();
+  return json({ok: true, user: publicUser(row)});
+}
+
+export async function deleteAvatar(ctx) {
+  const {env, user} = ctx;
+  if (!user) return fail('لازم تدخل الأول', 401);
+  await env.DB.prepare('DELETE FROM avatars WHERE user_id = ?').bind(user.id).run();
+  await env.DB.prepare('UPDATE users SET avatar_at = NULL WHERE id = ?').bind(user.id).run();
+  const row = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first();
+  return json({ok: true, user: publicUser(row)});
+}
+
+export async function getAvatar(ctx) {
+  const {env, params, user} = ctx;
+  if (!user) return fail('لازم تدخل الأول', 401);
+  const row = await env.DB.prepare('SELECT mime, data FROM avatars WHERE user_id = ?').bind(params.id).first();
+  if (!row) return new Response('not found', {status: 404});
+  const binary = Uint8Array.from(atob(row.data), c => c.charCodeAt(0));
+  return new Response(binary, {
+    headers: {
+      'content-type': row.mime,
+      'cache-control': 'private, max-age=300',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'"
+    }
+  });
+}
+
+/* ---------------- face verification (product-level, not government ID) ---------------- */
+function cleanDescriptor(input) {
+  if (!Array.isArray(input) || input.length !== 128) return null;
+  const out = [];
+  for (const v of input) {
+    const n = Number(v);
+    if (!isFinite(n)) return null;
+    out.push(Math.round(n * 10000) / 10000);
+  }
+  return out;
+}
+
+export async function saveFace(ctx) {
+  const {env, user, request} = ctx;
+  if (!user) return fail('لازم تدخل الأول', 401);
+  const {data, error} = await readJSON(request);
+  if (error) return fail(error, 400);
+  if (data.consent !== true) return fail('لازم توافق على استخدام الكاميرا والوش الأول', 422);
+  const desc = cleanDescriptor(data.descriptor);
+  if (!desc) return fail('البيانات اللي وصلت مش مظبوطة، جرّب تاني', 422);
+  await env.DB.prepare('UPDATE users SET face_descriptor = ?, face_consent_at = ?, face_verified_at = ? WHERE id = ?')
+    .bind(JSON.stringify(desc), nowISO(), nowISO(), user.id).run();
+  return json({ok: true, enrolled: true});
+}
+
+export async function deleteFace(ctx) {
+  const {env, user} = ctx;
+  if (!user) return fail('لازم تدخل الأول', 401);
+  await env.DB.prepare('UPDATE users SET face_descriptor = NULL, face_consent_at = NULL, face_verified_at = NULL WHERE id = ?').bind(user.id).run();
+  return json({ok: true, deleted: true});
+}
+
+export async function faceStatus(ctx) {
+  const {env, user} = ctx;
+  if (!user) return fail('لازم تدخل الأول', 401);
+  const row = await env.DB.prepare('SELECT face_descriptor, face_consent_at, face_verified_at FROM users WHERE id = ?').bind(user.id).first();
+  return json({enrolled: !!(row && row.face_descriptor), consent_at: row ? row.face_consent_at : null, verified_at: row ? row.face_verified_at : null});
+}
+
+export async function checkFace(ctx) {
+  const {env, user, request} = ctx;
+  if (!user) return fail('لازم تدخل الأول', 401);
+  const {data, error} = await readJSON(request);
+  if (error) return fail(error, 400);
+  const desc = cleanDescriptor(data.descriptor);
+  if (!desc) return fail('البيانات اللي وصلت مش مظبوطة، جرّب تاني', 422);
+  const row = await env.DB.prepare('SELECT face_descriptor FROM users WHERE id = ?').bind(user.id).first();
+  if (!row || !row.face_descriptor) return fail('مسجّلتش وشك قبل كده — سجّله من صفحة حسابك الأول', 409);
+  const stored = JSON.parse(row.face_descriptor);
+  let sum = 0;
+  for (let i = 0; i < 128; i++) { const d = stored[i] - desc[i]; sum += d * d; }
+  const distance = Math.sqrt(sum);
+  const match = distance < 0.6;
+  if (match) await env.DB.prepare('UPDATE users SET face_verified_at = ? WHERE id = ?').bind(nowISO(), user.id).run();
+  return json({match, distance: Math.round(distance * 1000) / 1000});
+}
+
+/* ---------------- Google OAuth (Sign in with Google) ---------------- */
+export async function googleStart(ctx) {
+  const {env, request} = ctx;
+  const url = new URL(request.url);
+  const id = env.GOOGLE_CLIENT_ID;
+  if (!id) return fail('google sign-in is not configured on this deployment', 503);
+  const state = uid('st');
+  const redirect = url.origin + '/api/auth/google/callback';
+  const q = new URLSearchParams({
+    client_id: id, redirect_uri: redirect, response_type: 'code',
+    scope: 'openid email profile', state, prompt: 'select_account', access_type: 'online'
+  });
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: 'https://accounts.google.com/o/oauth2/v2/auth?' + q.toString(),
+      'set-cookie': `dw_oauth=${state}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600`
+    }
+  });
+}
+
+export async function googleCallback(ctx) {
+  const {env, request} = ctx;
+  const url = new URL(request.url);
+  const code = url.searchParams.get('code');
+  const state = url.searchParams.get('state');
+  const cookieState = readCookie(request, 'dw_oauth');
+  if (url.searchParams.get('error')) return Response.redirect(url.origin + '/#/login?google=cancelled', 302);
+  if (!code || !state || !cookieState || state !== cookieState) return fail('google sign-in failed (state mismatch)', 400);
+  const id = env.GOOGLE_CLIENT_ID, secret = env.GOOGLE_CLIENT_SECRET;
+  if (!id || !secret) return fail('google sign-in is not configured on this deployment', 503);
+  const redirect = url.origin + '/api/auth/google/callback';
+
+  const tr = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: {'content-type': 'application/x-www-form-urlencoded'},
+    body: new URLSearchParams({code, client_id: id, client_secret: secret, redirect_uri: redirect, grant_type: 'authorization_code'})
+  });
+  if (!tr.ok) return fail('google token exchange failed', 502);
+  const tj = await tr.json();
+  const ur = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {headers: {authorization: 'Bearer ' + tj.access_token}});
+  if (!ur.ok) return fail('google profile fetch failed', 502);
+  const g = await ur.json();
+  if (!g.sub) return fail('google profile had no subject', 502);
+  const email = (g.email || '').toLowerCase();
+  const emailOk = g.email_verified !== false;
+
+  let user = await env.DB.prepare('SELECT * FROM users WHERE google_sub = ?').bind(g.sub).first();
+  if (!user && email && emailOk) {
+    user = await env.DB.prepare('SELECT * FROM users WHERE lower(email) = ?').bind(email).first();
+    if (user) await env.DB.prepare('UPDATE users SET google_sub = ? WHERE id = ?').bind(g.sub, user.id).run();
+  }
+  if (!user) {
+    const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first();
+    const role = (count?.n || 0) === 0 ? 'admin' : 'user';
+    const base = (email.split('@')[0] || 'user').toLowerCase().replace(/[^a-z0-9_.-]/g, '').slice(0, 20) || 'user';
+    let handle = base;
+    for (let i = 1; i < 40; i++) {
+      const taken = await env.DB.prepare('SELECT id FROM users WHERE handle = ?').bind(handle).first();
+      if (!taken) break;
+      handle = (base + i).slice(0, 24);
+    }
+    const display = (g.name || handle).slice(0, 40);
+    const id2 = uid('usr');
+    const randomPass = await hashPassword(uid('gp') + uid('gp'));
+    await env.DB.prepare('INSERT INTO users (id, handle, display_name, password_hash, role, area, notify, created_at, last_seen_at, email, google_sub) VALUES (?, ?, ?, ?, ?, NULL, 1, ?, ?, ?, ?)')
+      .bind(id2, handle, display, randomPass, role, nowISO(), nowISO(), email || null, g.sub).run();
+    user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id2).first();
+  } else {
+    await env.DB.prepare('UPDATE users SET last_seen_at = ? WHERE id = ?').bind(nowISO(), user.id).run();
+  }
+  const token = await createSession(env, user.id, request);
+  const headers = new Headers();
+  headers.set('location', url.origin + (user.gov ? '/#/' : '/#/profile?welcome=1'));
+  headers.append('set-cookie', sessionCookie(token));
+  headers.append('set-cookie', 'dw_oauth=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0');
+  return new Response(null, {status: 302, headers});
+}
+
 /* ---------------- stats ---------------- */
 export async function stats(ctx) {
   const {env} = ctx;
@@ -326,7 +560,7 @@ export async function stats(ctx) {
     env.DB.prepare('SELECT COUNT(*) AS n FROM users').first()
   ]);
   const areas = await env.DB.prepare("SELECT COUNT(DISTINCT area) AS n FROM reports WHERE moderation = 'ok' AND area IS NOT NULL").first();
-  return json({reports: reports?.n || 0, returned: delivered?.n || 0, users: users?.n || 0, areas: areas?.n || 0});
+  return json({reports: reports?.n || 0, returned: delivered?.n || 0, users: users?.n || 0, areas: areas?.n || 0, google_ready: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET)});
 }
 
 

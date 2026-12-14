@@ -1,5 +1,5 @@
 /* DAWWER service worker — offline shell for the static site, API always live */
-const CACHE = 'dawwer-v3';
+const CACHE = 'dawwer-v4';
 const SHELL = [
   './',
   './index.html',
