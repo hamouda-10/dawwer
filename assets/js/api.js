@@ -2,6 +2,7 @@
 const API = {
   async req(path, {method = 'GET', body, signal} = {}) {
     const res = await fetch('/api' + path, {
+      cache: 'no-store',
       method,
       headers: body ? {'content-type': 'application/json'} : undefined,
       body: body ? JSON.stringify(body) : undefined,

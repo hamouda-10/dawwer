@@ -20,7 +20,16 @@ function authForm(mode){
           <input class="input" id="aPass" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" required minlength="8" />
           <p class="hint">${t('auth_password_hint')}</p>
         </div>
-        ${mode === 'register' ? `<div><label class="fl" for="aArea">${t('q_area')}</label><select class="select" id="aArea">${AREAS.map(a => `<option value="${a.id}">${a[LANG]}</option>`).join('')}</select></div>` : ''}
+        ${mode === 'register' ? `<div>
+          <label class="fl" for="gGov">${LANG === 'ar' ? 'مكانك (اختياري)' : 'Your place (optional)'}</label>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <input class="input" id="gGov" list="gGovList" placeholder="${LANG === 'ar' ? 'المحافظة' : 'Governorate'}" autocomplete="off" />
+            <input class="input" id="gCity" list="gCityList" placeholder="${LANG === 'ar' ? 'المدينة / المركز' : 'City / markaz'}" autocomplete="off" />
+          </div>
+          <input class="input" id="gVillage" list="gVillageList" placeholder="${LANG === 'ar' ? 'القرية / الحي' : 'Village / district'}" autocomplete="off" style="margin-top:10px" />
+          <datalist id="gGovList"></datalist><datalist id="gCityList"></datalist><datalist id="gVillageList"></datalist>
+          <p class="hint">${LANG === 'ar' ? 'مش إجباري — تقدر تكمّله بعدين من حسابك.' : 'Optional - you can add it later.'}</p>
+        </div>` : ''}
         ${(Store.stats && Store.stats.google_ready) ? `<a class="btn btn-light" href="/api/auth/google" style="justify-content:center;text-align:center">${icon('user')} ${LANG === 'ar' ? 'كمّل بجوجل' : 'Continue with Google'}</a><div class="hint" style="text-align:center;margin:-4px 0 2px">${LANG === 'ar' ? 'أو بالحساب العادي' : 'or with your account'}</div>` : ''}
         <button class="btn btn-primary" type="submit">${mode === 'login' ? t('auth_login_btn') : t('auth_register_btn')}</button>
         <p class="hint" id="authMsg"></p>
@@ -32,9 +41,32 @@ function authForm(mode){
   </section>`;
 }
 
+async function bindGeoPicker(){
+  const govEl = $('#gGov');
+  if (!govEl) return;
+  const fillList = (id, rows) => { const l = $(id); if (l) l.innerHTML = rows.map(r => `<option value="${esc(r.name_ar)}"></option>`).join(''); };
+  let govs = [], cities = [];
+  try { govs = (await API.get('/geo/govs')).govs; fillList('#gGovList', govs); } catch (e) {}
+  govEl.addEventListener('change', async () => {
+    $('#gCity').value = ''; $('#gVillage').value = '';
+    fillList('#gCityList', []); fillList('#gVillageList', []);
+    const g = govs.find(x => x.name_ar === govEl.value.trim());
+    if (!g) return;
+    try { cities = (await API.get('/geo/cities?gov=' + g.id)).cities; fillList('#gCityList', cities); } catch (e) {}
+  });
+  $('#gCity').addEventListener('change', async () => {
+    $('#gVillage').value = '';
+    fillList('#gVillageList', []);
+    const c = cities.find(x => x.name_ar === $('#gCity').value.trim());
+    if (!c) return;
+    try { const areas = (await API.get('/geo/areas?city=' + c.id)).areas; fillList('#gVillageList', areas); } catch (e) {}
+  });
+}
+
 function bindAuth(mode){
   const form = $('#authForm');
   if (!form) return;
+  if (mode === 'register') bindGeoPicker();
   const next = state.route.query.next || '#/';
   form.addEventListener('submit', async e => {
     e.preventDefault();
@@ -45,7 +77,9 @@ function bindAuth(mode){
       const body = {handle: $('#aHandle').value.trim().toLowerCase(), password: $('#aPass').value};
       if (mode === 'register') {
         body.display_name = $('#aName').value.trim();
-        body.area = $('#aArea').value;
+        body.gov = $('#gGov').value.trim();
+        body.city = $('#gCity').value.trim();
+        body.village = $('#gVillage').value.trim();
       }
       const res = await API.post(mode === 'login' ? '/auth/login' : '/auth/register', body);
       Store.user = res.user;
@@ -61,8 +95,12 @@ function bindAuth(mode){
   });
 }
 
-views.login = {title: 'دخول | دَوَّر', render(){ return authForm('login'); }, after(){ bindAuth('login'); }};
-views.register = {title: 'حساب جديد | دَوَّر', render(){ return authForm('register'); }, after(){ bindAuth('register'); }};
+async function authView(mode){
+  if (!Store.stats) { try { Store.stats = await API.get('/stats'); } catch (e) {} }
+  return authForm(mode);
+}
+views.login = {title: 'دخول | دَوَّر', render(){ return authView('login'); }, after(){ bindAuth('login'); }};
+views.register = {title: 'حساب جديد | دَوَّر', render(){ return authView('register'); }, after(){ bindAuth('register'); }};
 
 /* ---------------- messages ---------------- */
 views.messages = {
