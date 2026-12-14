@@ -135,7 +135,18 @@ export async function adminUserDelete(ctx) {
   if (params.id === g.user.id) return fail('متقدرش تحذف حسابك', 422);
   const row = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(params.id).first();
   if (!row) return fail('المستخدم مش موجود', 404);
+  /* حذف كامل: المستخدم وكل حاجة متعلقة بيه (بلاغاته، صورها، أسئلتها، محادثاته، رسايله، صور الشات، صورته) */
+  const myThreads = 'SELECT id FROM threads WHERE user_a = ? OR user_b = ?';
   await env.DB.batch([
+    env.DB.prepare(`DELETE FROM messages WHERE thread_id IN (${myThreads}) OR user_id = ?`).bind(row.id, row.id, row.id),
+    env.DB.prepare(`DELETE FROM chat_photos WHERE thread_id IN (${myThreads}) OR user_id = ?`).bind(row.id, row.id, row.id),
+    env.DB.prepare('DELETE FROM threads WHERE user_a = ? OR user_b = ?').bind(row.id, row.id),
+    env.DB.prepare('DELETE FROM ratings WHERE rater_id = ? OR ratee_id = ?').bind(row.id, row.id),
+    env.DB.prepare('DELETE FROM report_questions WHERE report_id IN (SELECT id FROM reports WHERE user_id = ?)').bind(row.id),
+    env.DB.prepare('DELETE FROM photos WHERE report_id IN (SELECT id FROM reports WHERE user_id = ?)').bind(row.id),
+    env.DB.prepare('DELETE FROM reports WHERE user_id = ?').bind(row.id),
+    env.DB.prepare('DELETE FROM avatars WHERE user_id = ?').bind(row.id),
+    env.DB.prepare('DELETE FROM notifications WHERE user_id = ?').bind(row.id),
     env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.id),
     env.DB.prepare('DELETE FROM users WHERE id = ?').bind(row.id)
   ]);

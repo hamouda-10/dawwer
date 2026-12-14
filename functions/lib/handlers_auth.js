@@ -2,7 +2,7 @@
 import {
   json, fail, nowISO, uid, randomToken, sha256Hex, hashPassword, verifyPassword, hashAnswer, verifyAnswer,
   readJSON, str, oneOf, num, clientIP, rateLimit, createSession, currentUser, publicUser,
-  sessionCookie, clearCookie, readCookie, SESSION_COOKIE, sameOrigin, notify, timingSafeEqual
+  sessionCookie, clearCookie, readCookie, SESSION_COOKIE, sameOrigin, notify, timingSafeEqual, hmacHex
 } from './util.js';
 import {scorePair, jitterCoords} from './match.js';
 
@@ -486,12 +486,31 @@ export async function checkFace(ctx) {
 }
 
 /* ---------------- Google OAuth (Sign in with Google) ---------------- */
+/* state موقّع بـHMAC: مش محتاج كوكي خالص، فمفيش فشل بسبب كوكي ضايع أو محاولة مكررة */
+function oauthKey(env) {
+  return String(env.GOOGLE_CLIENT_SECRET || env.GOOGLE_CLIENT_ID || 'dawwer-oauth');
+}
+async function signState(env) {
+  const ts = Date.now().toString(36);
+  const mac = await hmacHex(oauthKey(env), ts);
+  return ts + '.' + mac.slice(0, 24);
+}
+async function checkState(env, state) {
+  if (!state) return false;
+  const parts = String(state).split('.');
+  if (parts.length !== 2) return false;
+  const ts = parseInt(parts[0], 36);
+  if (!ts || Math.abs(Date.now() - ts) > 15 * 60 * 1000) return false;
+  const expect = await hmacHex(oauthKey(env), parts[0]);
+  return timingSafeEqual(parts[1], expect.slice(0, 24));
+}
+
 export async function googleStart(ctx) {
   const {env, request} = ctx;
   const url = new URL(request.url);
   const id = env.GOOGLE_CLIENT_ID;
   if (!id) return fail('الدخول بجوجل مش متظبط على النسخة دي', 503);
-  const state = uid('st');
+  const state = await signState(env);
   const redirect = url.origin + '/api/auth/google/callback';
   const q = new URLSearchParams({
     client_id: id, redirect_uri: redirect, response_type: 'code',
@@ -501,7 +520,7 @@ export async function googleStart(ctx) {
     status: 302,
     headers: {
       location: 'https://accounts.google.com/o/oauth2/v2/auth?' + q.toString(),
-      'set-cookie': `dw_oauth=${state}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600`
+      'set-cookie': `dw_oauth=${state}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=900`
     }
   });
 }
@@ -511,9 +530,9 @@ export async function googleCallback(ctx) {
   const url = new URL(request.url);
   const code = url.searchParams.get('code');
   const state = url.searchParams.get('state');
-  const cookieState = readCookie(request, 'dw_oauth');
   if (url.searchParams.get('error')) return Response.redirect(url.origin + '/#/login?google=cancelled', 302);
-  if (!code || !state || !cookieState || state !== cookieState) return fail('الدخول بجوجل فشل — جرّب تاني من الأول', 400);
+  const stateOk = await checkState(env, state);
+  if (!code || !stateOk) return fail('الدخول بجوجل فشل — ابدأ من جديد من صفحة الدخول', 400);
   const id = env.GOOGLE_CLIENT_ID, secret = env.GOOGLE_CLIENT_SECRET;
   if (!id || !secret) return fail('الدخول بجوجل مش متظبط على النسخة دي', 503);
   const redirect = url.origin + '/api/auth/google/callback';
@@ -538,8 +557,8 @@ export async function googleCallback(ctx) {
     if (user) await env.DB.prepare('UPDATE users SET google_sub = ? WHERE id = ?').bind(g.sub, user.id).run();
   }
   if (!user) {
-    const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first();
-    const role = (count?.n || 0) === 0 ? 'admin' : 'user';
+    /* الأدمن بيدخل من صفحة الإدارة المنفصلة — أي حساب جديد عادي */
+    const role = 'user';
     const base = (email.split('@')[0] || 'user').toLowerCase().replace(/[^a-z0-9_.-]/g, '').slice(0, 20) || 'user';
     let handle = base;
     for (let i = 1; i < 40; i++) {

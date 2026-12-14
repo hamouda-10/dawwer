@@ -45,6 +45,12 @@ function hexToBytes(hex) {
   for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
   return out;
 }
+export async function hmacHex(secret, text) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(String(secret)), {name: 'HMAC', hash: 'SHA-256'}, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(String(text)));
+  return [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
 export function timingSafeEqual(a, b) {
   const A = enc.encode(String(a)), B = enc.encode(String(b));
   if (A.length !== B.length) return false;
