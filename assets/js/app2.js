@@ -4,7 +4,7 @@ function todayISO(){ return new Date().toISOString().slice(0, 10); }
 function newDraft(kind){
   return {
     kind: kind || 'lost', category: '', title: '', description: '', color: '',
-    date: todayISO(), place: '', area: 'mohandessin', lat: null, lng: null,
+    date: todayISO(), place: '', gov: '', city: '', village: '', lat: null, lng: null,
     photos: [], questions: [{q: '', a: ''}, {q: '', a: ''}], step: 1
   };
 }
@@ -92,10 +92,19 @@ views.report = {
 
     const stepPlace = () => `
       <div class="field-row">
-        <div><label class="fl" for="rPlace">${t('q_place')}</label>
+        <div><label class="fl" for="rGov">المحافظة</label>
+          <input class="input" id="rGov" list="govList" value="${esc(d.gov || '')}" placeholder="اكتب اسم المحافظة…" autocomplete="off" />
+          <datalist id="govList"></datalist></div>
+        <div><label class="fl" for="rCity">المدينة / المركز</label>
+          <input class="input" id="rCity" list="cityList" value="${esc(d.city || '')}" placeholder="اكتب اسم المدينة أو المركز…" autocomplete="off" />
+          <datalist id="cityList"></datalist></div>
+      </div>
+      <div class="field-row" style="margin-top:14px">
+        <div><label class="fl" for="rVillage">القرية / الحي</label>
+          <input class="input" id="rVillage" list="villageList" value="${esc(d.village || '')}" placeholder="اكتب اسم القرية أو الحي…" autocomplete="off" />
+          <datalist id="villageList"></datalist></div>
+        <div><label class="fl" for="rPlace">تفاصيل المكان</label>
           <input class="input" id="rPlace" value="${esc(d.place)}" placeholder="${t('ph_place')}" maxlength="140" /></div>
-        <div><label class="fl" for="rArea">${t('q_area')}</label>
-          <select class="select" id="rArea">${AREAS.map(a => `<option value="${a.id}" ${d.area === a.id ? 'selected' : ''}>${a[LANG]}</option>`).join('')}</select></div>
       </div>
       <div style="margin-top:16px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:10px;flex-wrap:wrap">
@@ -138,8 +147,9 @@ views.report = {
       }
       if (d.step === 3) {
         d.place = $('#rPlace').value.trim();
-        d.area = $('#rArea').value;
-        if (d.lat == null) { const a = areaById(d.area); if (a) { d.lat = a.lat; d.lng = a.lng; } }
+        d.gov = ($('#rGov').value || '').trim();
+        d.city = ($('#rCity').value || '').trim();
+        d.village = ($('#rVillage').value || '').trim();
       }
       if (d.step === 4) {
         d.questions[0] = {q: $('#q1').value.trim(), a: $('#a1').value.trim()};
@@ -148,7 +158,7 @@ views.report = {
     };
     const validStep = () => {
       if (d.step === 2) return d.category && d.title.length >= 4 && d.description.length >= 10;
-      if (d.step === 3) return d.place.length >= 3;
+      if (d.step === 3) return d.gov.length >= 2 && d.city.length >= 2 && d.place.length >= 3;
       if (d.step === 4) return d.questions.some(q => q.q && q.a);
       return true;
     };
@@ -158,9 +168,8 @@ views.report = {
       box.innerHTML = d.photos.map((p, i) => `<div class="thumb"><img src="${p}" alt="" /><button type="button" data-i="${i}">×</button></div>`).join('');
       $$('.thumb button', box).forEach(b => b.addEventListener('click', () => { d.photos.splice(parseInt(b.dataset.i, 10), 1); paintThumbs(); }));
     };
-    const initPicker = () => {
-      const a = areaById(d.area) || {lat: 30.0444, lng: 31.2357};
-      const start = d.lat != null ? [d.lat, d.lng] : [a.lat, a.lng];
+    const initPicker = async () => {
+      const start = d.lat != null ? [d.lat, d.lng] : [30.0444, 31.2357];
       const map = baseMap($('#picker'), start, d.lat != null ? 15 : 12);
       const marker = L.marker(start, {icon: pin(d.kind), draggable: true}).addTo(map);
       const setPoint = (lat, lng) => {
@@ -179,6 +188,60 @@ views.report = {
           setPoint(pos.coords.latitude, pos.coords.longitude);
         }, () => toast(t('error_generic')), {timeout: 8000});
       });
+
+      // ---- governorate → city → village cascade (searchable, native datalists) ----
+      const fill = (id, rows, key) => {
+        const list = $(id);
+        if (!list) return;
+        list.innerHTML = rows.map(r => `<option value="${esc(r[key])}"></option>`).join('');
+      };
+      try {
+        const govs = (await API.get('/geo/govs')).govs;
+        fill('#govList', govs, 'name_ar');
+      } catch (e) {}
+
+      let citiesCache = [];
+      const govsMatch = (name) => (window.__govs || []).find(x => x.name_ar === name) || null;
+      const loadCities = async () => {
+        const g = govsMatch(d.gov);
+        if (!g) return;
+        try {
+          citiesCache = (await API.get('/geo/cities?gov=' + g.id)).cities;
+          fill('#cityList', citiesCache, 'name_ar');
+        } catch (e) {}
+      };
+      API.get('/geo/govs').then(r => { window.__govs = r.govs; if (d.gov) loadCities(); }).catch(() => {});
+
+      const loadAreas = async () => {
+        const c = citiesCache.find(x => x.name_ar === d.city);
+        if (!c) return;
+        try {
+          const areas = (await API.get('/geo/areas?city=' + c.id)).areas;
+          fill('#villageList', areas, 'name_ar');
+          window.__areas = areas;
+        } catch (e) {}
+      };
+
+      $('#rGov').addEventListener('change', async () => {
+        d.gov = $('#rGov').value.trim();
+        d.city = ''; d.village = '';
+        $('#rCity').value = ''; $('#rVillage').value = '';
+        await loadCities();
+      });
+      $('#rCity').addEventListener('change', async () => {
+        d.city = $('#rCity').value.trim();
+        d.village = ''; $('#rVillage').value = '';
+        await loadAreas();
+      });
+      $('#rVillage').addEventListener('change', () => {
+        d.village = $('#rVillage').value.trim();
+        const hit = (window.__areas || []).find(a => a.name_ar === d.village);
+        if (hit && typeof hit.lat === 'number') {
+          map.setView([hit.lat, hit.lng], 15);
+          setPoint(hit.lat, hit.lng);
+        }
+      });
+      if (d.gov) loadCities();
     };
 
     const bind = () => {
@@ -209,7 +272,8 @@ views.report = {
         try {
           const payload = {
             kind: d.kind, category: d.category, title: d.title, description: d.description,
-            color: d.color, area: d.area, place: d.place, lat: d.lat, lng: d.lng,
+            color: d.color, area: d.village || d.city || d.gov, gov: d.gov, city: d.city, village: d.village,
+            place: d.place, lat: d.lat, lng: d.lng,
             event_date: d.date, photos: d.photos,
             questions: d.questions.filter(q => q.q && q.a).map(q => ({prompt: q.q, answer: q.a}))
           };

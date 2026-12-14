@@ -1,6 +1,7 @@
 /* DAWWER API router — Cloudflare Pages Functions */
 import * as auth from '../lib/handlers_auth.js';
 import * as social from '../lib/handlers_social.js';
+import * as geo from '../lib/handlers_geo.js';
 import {currentUser, fail, sameOrigin} from '../lib/util.js';
 import {ensureSchema} from '../lib/schema.js';
 
@@ -28,6 +29,12 @@ const ROUTES = [
   ['POST', ['threads', ':id', 'handover'], social.startHandover, true],
   ['POST', ['threads', ':id', 'handover', 'confirm'], social.confirmHandover, true],
   ['POST', ['threads', ':id', 'rating'], social.rateThread, true],
+
+  ['GET', ['geo', 'govs'], geo.geoGovs, false],
+  ['GET', ['geo', 'cities'], geo.geoCities, false],
+  ['GET', ['geo', 'areas'], geo.geoAreas, false],
+  ['GET', ['geo', 'search'], geo.geoSearch, false],
+  ['POST', ['admin', 'geo-import'], geo.geoImport, false],
 
   ['GET', ['notifications'], social.listNotifications, true],
   ['POST', ['notifications', 'read'], social.readNotifications, true],

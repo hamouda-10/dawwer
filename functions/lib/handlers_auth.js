@@ -13,6 +13,7 @@ export function publicReport(row) {
   return {
     id: row.id, kind: row.kind, category: row.category, title: row.title, description: row.description,
     color: row.color || null, area: row.area || null,
+    gov: row.gov || null, city: row.city || null, village: row.village || null,
     approx: {lat: row.approx_lat, lng: row.approx_lng},
     event_date: row.event_date, created_at: row.created_at, status: row.status,
     photo: row.photo_id ? '/api/photos/' + row.photo_id : null,
@@ -110,6 +111,7 @@ export async function listReports(ctx) {
   const kind = oneOf(url.searchParams.get('kind'), KINDS);
   const cat = oneOf(url.searchParams.get('cat'), CATEGORIES);
   const area = str(url.searchParams.get('area'), {max: 30});
+  const gov = str(url.searchParams.get('gov'), {max: 60});
   const q = str(url.searchParams.get('q'), {max: 80});
   const days = num(url.searchParams.get('days'), {min: 1, max: 365});
   const limit = Math.min(num(url.searchParams.get('limit'), {min: 1, max: 60}) || 24, 60);
@@ -120,6 +122,7 @@ export async function listReports(ctx) {
   if (kind) { where.push('r.kind = ?'); binds.push(kind); }
   if (cat) { where.push('r.category = ?'); binds.push(cat); }
   if (area) { where.push('r.area = ?'); binds.push(area); }
+  if (gov) { where.push('r.gov = ?'); binds.push(gov); }
   if (days) { where.push('r.created_at >= ?'); binds.push(new Date(Date.now() - days * 86400000).toISOString()); }
   if (cursor) { where.push('r.created_at < ?'); binds.push(cursor); }
   if (q) { where.push('(r.title LIKE ? OR r.description LIKE ? OR r.place_label LIKE ?)'); const like = '%' + q + '%'; binds.push(like, like, like); }
@@ -163,7 +166,10 @@ export async function createReport(ctx) {
   const title = str(data.title, {min: 4, max: 90});
   const description = str(data.description, {min: 10, max: 900});
   const color = str(data.color, {max: 30});
-  const area = str(data.area, {max: 30});
+  const gov = str(data.gov, {max: 60});
+  const city = str(data.city, {max: 60});
+  const village = str(data.village, {max: 90});
+  const area = str(data.area, {max: 60}) || village || city;
   const place = str(data.place, {max: 140});
   const lat = num(data.lat, {min: -90, max: 90});
   const lng = num(data.lng, {min: -180, max: 180});
@@ -196,9 +202,9 @@ export async function createReport(ctx) {
   const approx = jitterCoords(lat, lng);
   const code = 'DW-' + randomToken(3).slice(0, 4).toUpperCase();
   const statements = [
-    env.DB.prepare(`INSERT INTO reports (id, user_id, kind, category, title, description, color, area, place_label, lat, lng, approx_lat, approx_lng, event_date, status, moderation, code, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 'ok', ?, ?)`)
-      .bind(id, user.id, kind, category, title, description, color, area, place, lat, lng, approx.lat, approx.lng, eventDate, code, nowISO())
+    env.DB.prepare(`INSERT INTO reports (id, user_id, kind, category, title, description, color, area, gov, city, village, place_label, lat, lng, approx_lat, approx_lng, event_date, status, moderation, code, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 'ok', ?, ?)`)
+      .bind(id, user.id, kind, category, title, description, color, area, gov, city, village, place, lat, lng, approx.lat, approx.lng, eventDate, code, nowISO())
   ];
   for (let i = 0; i < cleanQuestions.length; i++) {
     const q = cleanQuestions[i];

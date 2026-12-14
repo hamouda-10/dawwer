@@ -39,7 +39,8 @@ function clearMaps(){
   state.maps = [];
 }
 function baseMap(node, center, zoom){
-  const map = L.map(node, {zoomControl: true, scrollWheelZoom: false}).setView(center || [30.0444, 31.2357], zoom || 11);
+  const map = L.map(node, {zoomControl: true, scrollWheelZoom: true, wheelPxPerZoomLevel: 90, touchZoom: true, tap: false}).setView(center || [30.0444, 31.2357], zoom || 11);
+  /* الخريطة بتاخد الـscroll وهي تحت الماوس، وأول ما الماوس يخرج الصفحة بتكمل عادي */
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
@@ -224,6 +225,20 @@ views.home = {
       </div>
     </section>
 
+    <section class="section tight" style="background:var(--paper-2)">
+      <div class="wrap">
+        <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap">
+          <div class="reveal">
+            <span class="eyebrow">${LANG === 'ar' ? 'على الخريطة' : 'On the map'}</span>
+            <h2 class="h2">${LANG === 'ar' ? 'شوف البلاغات القريبة منك' : 'See what was lost nearby'}</h2>
+          </div>
+          <a class="btn btn-ghost reveal" href="#/explore">${t('view_all')} ${icon('arrow')}</a>
+        </div>
+        <div class="map-canvas reveal" id="homeMap" style="height:400px;margin-top:24px"></div>
+        <p class="hint" style="margin-top:10px">${LANG === 'ar' ? 'المواقع تقريبية، والمكان الدقيق بيظهر لصاحب البلاغ بس. حرّك الماوس على الخريطة عشان تعمل زوم.' : 'Locations are approximate. Hover the map to zoom with the wheel.'}</p>
+      </div>
+    </section>
+
     <section class="section">
       <div class="wrap split">
         <div class="split-media reveal">
@@ -272,6 +287,11 @@ views.home = {
     </section>`;
   },
   after(){
+    const hm = $('#homeMap');
+    if (hm && window.L) {
+      const m = baseMap(hm, [30.0444, 31.2357], 11);
+      API.get('/reports?limit=60').then(d => drawMarkers(m, d.reports || [])).catch(() => {});
+    }
     const form = $('#heroSearch');
     if (form) form.addEventListener('submit', e => {
       e.preventDefault();
@@ -299,7 +319,7 @@ views.explore = {
               ${icon('search')}<input class="input" id="fq" style="border:0;padding:11px 0" placeholder="${t('search_ph')}" value="${esc(q.q || '')}" />
             </div>
             <select class="select" id="fcat"><option value="">${t('cat_any')}</option>${CATS.map(c => `<option value="${c.id}" ${q.cat === c.id ? 'selected' : ''}>${c[LANG]}</option>`).join('')}</select>
-            <select class="select" id="farea"><option value="">${t('area_any')}</option>${AREAS.map(a => `<option value="${a.id}" ${q.area === a.id ? 'selected' : ''}>${a[LANG]}</option>`).join('')}</select>
+            <select class="select" id="fgov"><option value="">كل المحافظات</option></select>
             <select class="select" id="fdate"><option value="">${t('date_any')}</option><option value="7">${t('date_7')}</option><option value="30">${t('date_30')}</option></select>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -350,7 +370,7 @@ views.explore = {
       const params = new URLSearchParams();
       if (kind !== 'all') params.set('kind', kind);
       if ($('#fcat').value) params.set('cat', $('#fcat').value);
-      if ($('#farea').value) params.set('area', $('#farea').value);
+      if ($('#fgov').value) params.set('gov', $('#fgov').value);
       if ($('#fdate').value) params.set('days', $('#fdate').value);
       if ($('#fq').value.trim()) params.set('q', $('#fq').value.trim());
       params.set('limit', '60');
@@ -362,7 +382,11 @@ views.explore = {
     };
 
     $('#fq').addEventListener('input', debounce(load, 280));
-    ['#fcat', '#farea', '#fdate'].forEach(sel => $(sel).addEventListener('change', load));
+    ['#fcat', '#fgov', '#fdate'].forEach(sel => $(sel).addEventListener('change', load));
+    API.get('/geo/govs').then(r => {
+      const sel = $('#fgov');
+      if (sel) sel.innerHTML = `<option value="">كل المحافظات</option>` + r.govs.map(g => `<option value="${esc(g.name_ar)}">${esc(g.name_ar)}</option>`).join('');
+    }).catch(() => {});
     $$('.chip[data-kind]').forEach(chip => chip.addEventListener('click', () => {
       $$('.chip[data-kind]').forEach(c => c.classList.remove('active'));
       chip.classList.add('active');

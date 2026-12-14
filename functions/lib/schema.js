@@ -49,7 +49,16 @@ const DDL = [
     id TEXT PRIMARY KEY, admin_id TEXT, report_id TEXT, action TEXT NOT NULL,
     note TEXT, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS rate_limits (
-    key TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL)`
+    key TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS geo_gov (id INTEGER PRIMARY KEY, name_ar TEXT NOT NULL, name_en TEXT, lat REAL, lng REAL)`,
+  `CREATE TABLE IF NOT EXISTS geo_city (id INTEGER PRIMARY KEY, gov_id INTEGER NOT NULL, name_ar TEXT NOT NULL, name_en TEXT, lat REAL, lng REAL)`,
+  `CREATE INDEX IF NOT EXISTS idx_geo_city_gov ON geo_city(gov_id)`,
+  `CREATE TABLE IF NOT EXISTS geo_area (id INTEGER PRIMARY KEY, city_id INTEGER NOT NULL, gov_id INTEGER NOT NULL, name_ar TEXT NOT NULL, name_en TEXT, lat REAL, lng REAL)`,
+  `CREATE INDEX IF NOT EXISTS idx_geo_area_city ON geo_area(city_id)`,
+  `CREATE TABLE IF NOT EXISTS geo_meta (k TEXT PRIMARY KEY, v TEXT)`,
+  `ALTER TABLE reports ADD COLUMN gov TEXT`,
+  `ALTER TABLE reports ADD COLUMN city TEXT`,
+  `ALTER TABLE reports ADD COLUMN village TEXT`
 ];
 
 let ready = null;

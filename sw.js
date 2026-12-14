@@ -1,5 +1,5 @@
 /* DAWWER service worker — offline shell for the static site, API always live */
-const CACHE = 'dawwer-v1';
+const CACHE = 'dawwer-v3';
 const SHELL = [
   './',
   './index.html',
@@ -26,21 +26,28 @@ self.addEventListener('activate', event => {
   );
 });
 
+function networkFirst(event) {
+  return fetch(event.request).then(res => {
+    if (res && res.status === 200) {
+      const copy = res.clone();
+      caches.open(CACHE).then(cache => cache.put(event.request, copy)).catch(() => {});
+    }
+    return res;
+  }).catch(() => caches.match(event.request).then(c => c || caches.match('./index.html')));
+}
+
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== location.origin) return;
   if (url.pathname.startsWith('/api/')) return; // never cache API traffic
 
+  const isDoc = event.request.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('.html');
+  if (isDoc || url.pathname.endsWith('.js') || url.pathname.endsWith('.css')) {
+    // network-first: a new deploy is picked up immediately; cache is the offline fallback
+    event.respondWith(networkFirst(event));
+    return;
+  }
   event.respondWith(
-    caches.match(event.request).then(cached => {
-      const network = fetch(event.request).then(res => {
-        if (res && res.status === 200) {
-          const copy = res.clone();
-          caches.open(CACHE).then(cache => cache.put(event.request, copy)).catch(() => {});
-        }
-        return res;
-      }).catch(() => cached || caches.match('./index.html'));
-      return cached || network;
-    })
+    caches.match(event.request).then(cached => cached || networkFirst(event))
   );
 });

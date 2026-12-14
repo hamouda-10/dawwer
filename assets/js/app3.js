@@ -477,6 +477,14 @@ views.admin = {
           ${[['admin_users', s.users], ['admin_reports', s.reports], ['admin_open', s.open], ['admin_closed', s.closed], ['admin_delivered', s.delivered], ['admin_hidden', s.hidden]].map(([k, v]) => `
             <div class="card" style="padding:18px"><div class="hint">${t(k)}</div><b style="font-size:26px;font-family:var(--font-en)">${v}</b></div>`).join('')}
         </div>
+        <div class="card" style="padding:16px;margin-top:20px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <div style="flex:1;min-width:220px">
+            <b style="font-size:15px">بيانات المحافظات والمدن والقرى</b>
+            <p class="hint">${LANG === 'ar' ? 'استيراد 27 محافظة و418 مدينة و5773 قرية/حي في قاعدة البيانات (مصدر مجتمعي مفتوح).' : 'Import 27 governorates, 418 cities and 5773 villages.'}</p>
+          </div>
+          <button class="btn btn-ghost btn-sm" id="geoImport">استيراد البيانات</button>
+          <span class="hint" id="geoMsg"></span>
+        </div>
         <h2 class="h3" style="margin:30px 0 14px">${t('admin_recent')}</h2>
         <div class="grid" style="gap:10px">
           ${data.recent.length ? data.recent.map(r => `
@@ -502,6 +510,33 @@ views.admin = {
     </section>`;
   },
   after(){
+    const geoBtn = $('#geoImport');
+    if (geoBtn) geoBtn.addEventListener('click', async () => {
+      const msg = $('#geoMsg');
+      geoBtn.disabled = true;
+      msg.textContent = 'جاري التحميل…';
+      try {
+        const data = await fetch('./geo.json').then(r => r.json());
+        let done = {govs: 0, cities: 0, areas: 0};
+        const r1 = await API.post('/admin/geo-import', {govs: data.govs});
+        done.govs = r1.govs;
+        for (let i = 0; i < data.cities.length; i += 400) {
+          const r = await API.post('/admin/geo-import', {cities: data.cities.slice(i, i + 400)});
+          done.cities += r.cities;
+          msg.textContent = `مدن: ${done.cities}`;
+        }
+        for (let i = 0; i < data.areas.length; i += 400) {
+          const r = await API.post('/admin/geo-import', {areas: data.areas.slice(i, i + 400)});
+          done.areas += r.areas;
+          msg.textContent = `قرى: ${done.areas}`;
+        }
+        msg.textContent = `خلص: ${done.govs} محافظة، ${done.cities} مدينة، ${done.areas} قرية`;
+        toast('بيانات المحافظات اتستوردت');
+      } catch (e) {
+        msg.textContent = e.message || 'فشل الاستيراد';
+      }
+      geoBtn.disabled = false;
+    });
     $$('[data-mod]').forEach(btn => btn.addEventListener('click', async () => {
       try {
         await API.post('/admin/reports/' + btn.dataset.id, {action: btn.dataset.mod});
