@@ -1,0 +1,66 @@
+/* schema bootstrap: idempotent DDL, applied once per worker isolate */
+const DDL = [
+  `CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user', area TEXT,
+    notify INTEGER NOT NULL DEFAULT 1, rating_sum INTEGER NOT NULL DEFAULT 0,
+    rating_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, last_seen_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL, ip TEXT, user_agent TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`,
+  `CREATE TABLE IF NOT EXISTS reports (
+    id TEXT PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT NOT NULL, category TEXT NOT NULL,
+    title TEXT NOT NULL, description TEXT NOT NULL, color TEXT, area TEXT, place_label TEXT,
+    lat REAL, lng REAL, approx_lat REAL, approx_lng REAL, event_date TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open', moderation TEXT NOT NULL DEFAULT 'ok',
+    code TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, closed_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, moderation, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_reports_user ON reports(user_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_reports_kind_cat ON reports(kind, category)`,
+  `CREATE TABLE IF NOT EXISTS report_questions (
+    id TEXT PRIMARY KEY, report_id TEXT NOT NULL, prompt TEXT NOT NULL,
+    answer_hash TEXT NOT NULL, salt TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE INDEX IF NOT EXISTS idx_questions_report ON report_questions(report_id)`,
+  `CREATE TABLE IF NOT EXISTS photos (
+    id TEXT PRIMARY KEY, report_id TEXT NOT NULL, mime TEXT NOT NULL,
+    data TEXT NOT NULL, bytes INTEGER NOT NULL, position INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE INDEX IF NOT EXISTS idx_photos_report ON photos(report_id, position)`,
+  `CREATE TABLE IF NOT EXISTS threads (
+    id TEXT PRIMARY KEY, report_id TEXT NOT NULL, other_report_id TEXT NOT NULL,
+    user_a TEXT NOT NULL, user_b TEXT NOT NULL, score INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'open', handover_code TEXT, handover_by TEXT,
+    delivered_at TEXT, read_a TEXT, read_b TEXT, created_at TEXT NOT NULL,
+    last_message_at TEXT, UNIQUE(report_id, other_report_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_threads_a ON threads(user_a, last_message_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_threads_b ON threads(user_b, last_message_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, user_id TEXT,
+    kind TEXT NOT NULL DEFAULT 'text', body TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id, created_at)`,
+  `CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
+    body TEXT, link TEXT, read INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS ratings (
+    id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, rater_id TEXT NOT NULL, ratee_id TEXT NOT NULL,
+    stars INTEGER NOT NULL, comment TEXT, created_at TEXT NOT NULL, UNIQUE(thread_id, rater_id))`,
+  `CREATE TABLE IF NOT EXISTS moderation_log (
+    id TEXT PRIMARY KEY, admin_id TEXT, report_id TEXT, action TEXT NOT NULL,
+    note TEXT, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS rate_limits (
+    key TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL)`
+];
+
+let ready = null;
+
+export function ensureSchema(env) {
+  if (ready) return ready;
+  ready = (async () => {
+    for (const statement of DDL) {
+      try { await env.DB.prepare(statement).run(); } catch (e) { console.error('ddl_failed', e.message); }
+    }
+    return true;
+  })().catch(err => { ready = null; throw err; });
+  return ready;
+}

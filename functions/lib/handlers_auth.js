@@ -1,0 +1,342 @@
+/* DAWWER API — auth, reports, photos, stats */
+import {
+  json, fail, nowISO, uid, randomToken, sha256Hex, hashPassword, verifyPassword, hashAnswer, verifyAnswer,
+  readJSON, str, oneOf, num, clientIP, rateLimit, createSession, currentUser, publicUser,
+  sessionCookie, clearCookie, readCookie, SESSION_COOKIE, sameOrigin, notify, timingSafeEqual
+} from './util.js';
+import {scorePair, jitterCoords} from './match.js';
+
+const CATEGORIES = ['phone','wallet','keys','bag','docs','pet','watch','glasses','audio','other'];
+const KINDS = ['lost','found'];
+
+export function publicReport(row) {
+  return {
+    id: row.id, kind: row.kind, category: row.category, title: row.title, description: row.description,
+    color: row.color || null, area: row.area || null,
+    approx: {lat: row.approx_lat, lng: row.approx_lng},
+    event_date: row.event_date, created_at: row.created_at, status: row.status,
+    photo: row.photo_id ? '/api/photos/' + row.photo_id : null,
+    photos: row.photo_count || (row.photo_id ? 1 : 0),
+    match: row.match_score != null ? {score: row.match_score, parts: row.match_parts, km: row.match_km, days: row.match_days} : undefined
+  };
+}
+export function ownerReport(row, questions) {
+  return {
+    ...publicReport(row),
+    place: row.place_label || null,
+    exact: {lat: row.lat, lng: row.lng},
+    code: row.code,
+    moderation: row.moderation,
+    questions: (questions || []).map(q => ({prompt: q.prompt, position: q.position}))
+  };
+}
+
+const REPORT_SELECT = `SELECT r.*,
+  (SELECT p.id FROM photos p WHERE p.report_id = r.id ORDER BY p.position LIMIT 1) AS photo_id,
+  (SELECT COUNT(*) FROM photos p WHERE p.report_id = r.id) AS photo_count
+  FROM reports r`;
+
+/* ---------------- auth ---------------- */
+export async function register(ctx) {
+  const {env, request} = ctx;
+  const rl = await rateLimit(env, 'register:' + clientIP(request), 6, 3600);
+  if (!rl.ok) return fail('too many attempts, try later', 429, {'retry-after': String(rl.retryAfter || 600)});
+  const {data, error} = await readJSON(request);
+  if (error) return fail(error, 400);
+
+  const handle = str(data.handle, {min: 3, max: 24});
+  const display = str(data.display_name, {min: 2, max: 40});
+  const password = typeof data.password === 'string' ? data.password : '';
+  const area = data.area ? oneOf(data.area, ['mohandessin','downtown','nasr','maadi','zamalek','heliopolis','dokki','october','zayed','madinaty','tagamoa','giza','shubra','alexandria']) : null;
+
+  if (!handle || !/^[a-z0-9_.-]+$/i.test(handle)) return fail('handle must be 3-24 letters, numbers, dot, dash or underscore', 422);
+  if (!display) return fail('display name is required', 422);
+  if (password.length < 8 || password.length > 200) return fail('password must be at least 8 characters', 422);
+
+  const taken = await env.DB.prepare('SELECT id FROM users WHERE handle = ?').bind(handle.toLowerCase()).first();
+  if (taken) return fail('this handle is taken', 409);
+
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first();
+  const role = (count?.n || 0) === 0 ? 'admin' : 'user';
+  const id = uid('usr');
+  const passwordHash = await hashPassword(password);
+  await env.DB.prepare('INSERT INTO users (id, handle, display_name, password_hash, role, area, notify, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)')
+    .bind(id, handle.toLowerCase(), display, passwordHash, role, area, nowISO(), nowISO()).run();
+  const token = await createSession(env, id, request);
+  const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
+  return json({user: publicUser(user), first_admin: role === 'admin'}, 201, {'set-cookie': sessionCookie(token)});
+}
+
+export async function login(ctx) {
+  const {env, request} = ctx;
+  const {data, error} = await readJSON(request);
+  if (error) return fail(error, 400);
+  const handle = str(data.handle, {min: 3, max: 24});
+  const password = typeof data.password === 'string' ? data.password : '';
+  if (!handle || !password) return fail('handle and password are required', 422);
+
+  const rlIp = await rateLimit(env, 'login:' + clientIP(request), 20, 900);
+  const rlUser = await rateLimit(env, 'login:' + handle.toLowerCase(), 8, 900);
+  if (!rlIp.ok || !rlUser.ok) return fail('too many attempts, wait a few minutes', 429);
+
+  const user = await env.DB.prepare('SELECT * FROM users WHERE handle = ?').bind(handle.toLowerCase()).first();
+  if (!user) return fail('wrong handle or password', 401);
+  const ok = await verifyPassword(password, user.password_hash);
+  if (!ok) return fail('wrong handle or password', 401);
+  await env.DB.prepare('UPDATE users SET last_seen_at = ? WHERE id = ?').bind(nowISO(), user.id).run();
+  const token = await createSession(env, user.id, request);
+  return json({user: publicUser(user)}, 200, {'set-cookie': sessionCookie(token)});
+}
+
+export async function logout(ctx) {
+  const {env, request} = ctx;
+  const token = readCookie(request, SESSION_COOKIE);
+  if (token) {
+    const tokenHash = await sha256Hex(token);
+    await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash).run();
+  }
+  return json({ok: true}, 200, {'set-cookie': clearCookie()});
+}
+
+export async function me(ctx) {
+  if (!ctx.user) return json({user: null});
+  const unread = await ctx.env.DB.prepare('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read = 0').bind(ctx.user.id).first();
+  return json({user: publicUser(ctx.user), unread: unread?.n || 0});
+}
+
+/* ---------------- reports ---------------- */
+export async function listReports(ctx) {
+  const {env, url} = ctx;
+  const kind = oneOf(url.searchParams.get('kind'), KINDS);
+  const cat = oneOf(url.searchParams.get('cat'), CATEGORIES);
+  const area = str(url.searchParams.get('area'), {max: 30});
+  const q = str(url.searchParams.get('q'), {max: 80});
+  const days = num(url.searchParams.get('days'), {min: 1, max: 365});
+  const limit = Math.min(num(url.searchParams.get('limit'), {min: 1, max: 60}) || 24, 60);
+  const cursor = str(url.searchParams.get('cursor'), {max: 40});
+
+  const where = ["r.moderation = 'ok'", "r.status != 'closed'"];
+  const binds = [];
+  if (kind) { where.push('r.kind = ?'); binds.push(kind); }
+  if (cat) { where.push('r.category = ?'); binds.push(cat); }
+  if (area) { where.push('r.area = ?'); binds.push(area); }
+  if (days) { where.push('r.created_at >= ?'); binds.push(new Date(Date.now() - days * 86400000).toISOString()); }
+  if (cursor) { where.push('r.created_at < ?'); binds.push(cursor); }
+  if (q) { where.push('(r.title LIKE ? OR r.description LIKE ? OR r.place_label LIKE ?)'); const like = '%' + q + '%'; binds.push(like, like, like); }
+
+  const sql = `${REPORT_SELECT} WHERE ${where.join(' AND ')} ORDER BY r.created_at DESC LIMIT ?`;
+  const {results} = await env.DB.prepare(sql).bind(...binds, limit + 1).all();
+  const rows = results || [];
+  const nextCursor = rows.length > limit ? rows[limit - 1].created_at : null;
+  return json({reports: rows.slice(0, limit).map(publicReport), next_cursor: nextCursor});
+}
+
+export async function getReport(ctx) {
+  const {env, params, user} = ctx;
+  const row = await env.DB.prepare(`${REPORT_SELECT} WHERE r.id = ?`).bind(params.id).first();
+  if (!row) return fail('report not found', 404);
+  if (row.moderation !== 'ok' && (!user || (user.id !== row.user_id && user.role !== 'admin'))) return fail('report not found', 404);
+  const owner = await env.DB.prepare('SELECT id, handle, display_name, rating_sum, rating_count, created_at FROM users WHERE id = ?').bind(row.user_id).first();
+  const base = {report: publicReport(row), owner: publicUser(owner)};
+  if (user && user.id !== row.user_id) {
+    const {results: prompts} = await env.DB.prepare('SELECT prompt, position FROM report_questions WHERE report_id = ? ORDER BY position').bind(row.id).all();
+    base.questions = prompts || [];
+  }
+  if (user && (user.id === row.user_id || user.role === 'admin')) {
+    const {results: qs} = await env.DB.prepare('SELECT prompt, position FROM report_questions WHERE report_id = ? ORDER BY position').bind(row.id).all();
+    base.mine = ownerReport(row, qs);
+  }
+  return json(base);
+}
+
+export async function createReport(ctx) {
+  const {env, request, user} = ctx;
+  if (!user) return fail('sign in first', 401);
+  const rl = await rateLimit(env, 'report:' + user.id, 12, 3600);
+  if (!rl.ok) return fail('you have filed a lot of reports, try again later', 429);
+
+  const {data, error} = await readJSON(request, 1200000);
+  if (error) return fail(error, 400);
+
+  const kind = oneOf(data.kind, KINDS);
+  const category = oneOf(data.category, CATEGORIES);
+  const title = str(data.title, {min: 4, max: 90});
+  const description = str(data.description, {min: 10, max: 900});
+  const color = str(data.color, {max: 30});
+  const area = str(data.area, {max: 30});
+  const place = str(data.place, {max: 140});
+  const lat = num(data.lat, {min: -90, max: 90});
+  const lng = num(data.lng, {min: -180, max: 180});
+  const eventDate = str(data.event_date, {max: 10});
+  if (!kind || !category || !title || !description) return fail('kind, category, title and description are required', 422);
+  if (!area) return fail('area is required', 422);
+  if (!eventDate || !/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) return fail('event date is required', 422);
+
+  const questions = Array.isArray(data.questions) ? data.questions.slice(0, 3) : [];
+  const cleanQuestions = [];
+  for (const q of questions) {
+    const prompt = str(q.prompt, {min: 5, max: 120});
+    const answer = str(q.answer, {min: 2, max: 120});
+    if (prompt && answer) cleanQuestions.push({prompt, answer});
+  }
+  if (!cleanQuestions.length) return fail('at least one ownership question is required', 422);
+
+  const photos = Array.isArray(data.photos) ? data.photos.slice(0, 2) : [];
+  const cleanPhotos = [];
+  for (const p of photos) {
+    const value = typeof p === 'string' ? p : '';
+    const m = value.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+    if (!m) continue;
+    const bytes = Math.floor(m[2].length * 3 / 4);
+    if (bytes > 320000) continue;
+    cleanPhotos.push({mime: m[1], data: m[2], bytes});
+  }
+
+  const id = uid('rpt');
+  const approx = jitterCoords(lat, lng);
+  const code = 'DW-' + randomToken(3).slice(0, 4).toUpperCase();
+  const statements = [
+    env.DB.prepare(`INSERT INTO reports (id, user_id, kind, category, title, description, color, area, place_label, lat, lng, approx_lat, approx_lng, event_date, status, moderation, code, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 'ok', ?, ?)`)
+      .bind(id, user.id, kind, category, title, description, color, area, place, lat, lng, approx.lat, approx.lng, eventDate, code, nowISO())
+  ];
+  for (let i = 0; i < cleanQuestions.length; i++) {
+    const q = cleanQuestions[i];
+    const salt = randomToken(12);
+    const answerHash = await hashAnswer(q.answer, salt);
+    statements.push(env.DB.prepare('INSERT INTO report_questions (id, report_id, prompt, answer_hash, salt, position) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(uid('q'), id, q.prompt, answerHash, salt, i));
+  }
+  for (let i = 0; i < cleanPhotos.length; i++) {
+    const p = cleanPhotos[i];
+    statements.push(env.DB.prepare('INSERT INTO photos (id, report_id, mime, data, bytes, position) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(uid('ph'), id, p.mime, p.data, p.bytes, i));
+  }
+  await env.DB.batch(statements);
+
+  const matches = await computeMatches(env, {id, user_id: user.id, kind, category, title, description, color, lat, lng, event_date: eventDate});
+  if (matches.length) {
+    await notify(env, user.id, {
+      type: 'match', title: `لقينا ${matches.length} ${matches.length === 1 ? 'بلاغ قريب' : 'بلاغات قريبة'} من بلاغك`,
+      body: title, link: `#/matches`
+    });
+  }
+  const row = await env.DB.prepare(`${REPORT_SELECT} WHERE r.id = ?`).bind(id).first();
+  return json({report: publicReport(row), code, matches: matches.slice(0, 4)}, 201);
+}
+
+async function computeMatches(env, report) {
+  const {results} = await env.DB.prepare(`${REPORT_SELECT} WHERE r.kind != ? AND r.status = 'open' AND r.moderation = 'ok' AND r.id != ? LIMIT 400`)
+    .bind(report.kind, report.id).all();
+  const scored = (results || []).map(row => {
+    const m = scorePair(report, row);
+    return {...publicReport(row), match_score: m.score, match_parts: m.parts, match_km: m.km, match_days: m.days, score: m.score};
+  }).filter(r => r.match_score >= 40).sort((a, b) => b.match_score - a.match_score);
+  return scored;
+}
+
+export async function reportMatches(ctx) {
+  const {env, params, user} = ctx;
+  if (!user) return fail('sign in first', 401);
+  const report = await env.DB.prepare('SELECT * FROM reports WHERE id = ?').bind(params.id).first();
+  if (!report) return fail('report not found', 404);
+  if (report.user_id !== user.id) return fail('only the owner can see matches', 403);
+  const matches = await computeMatches(env, report);
+  return json({matches: matches.slice(0, 12)});
+}
+
+export async function patchReport(ctx) {
+  const {env, params, user, request} = ctx;
+  if (!user) return fail('sign in first', 401);
+  const {data, error} = await readJSON(request);
+  if (error) return fail(error, 400);
+  const row = await env.DB.prepare('SELECT * FROM reports WHERE id = ?').bind(params.id).first();
+  if (!row) return fail('report not found', 404);
+  if (row.user_id !== user.id && user.role !== 'admin') return fail('not your report', 403);
+  if (data.status === 'closed') {
+    await env.DB.prepare("UPDATE reports SET status = 'closed', closed_at = ? WHERE id = ?").bind(nowISO(), row.id).run();
+    return json({ok: true});
+  }
+  return fail('unsupported update', 422);
+}
+
+export async function deleteReport(ctx) {
+  const {env, params, user} = ctx;
+  if (!user) return fail('sign in first', 401);
+  const row = await env.DB.prepare('SELECT * FROM reports WHERE id = ?').bind(params.id).first();
+  if (!row) return fail('report not found', 404);
+  if (row.user_id !== user.id && user.role !== 'admin') return fail('not your report', 403);
+  const openThread = await env.DB.prepare('SELECT id FROM threads WHERE (report_id = ? OR other_report_id = ?) AND status != \'delivered\' LIMIT 1')
+    .bind(row.id, row.id).first();
+  if (openThread) return fail('this report has an open chat — close it after the handover instead', 409);
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM photos WHERE report_id = ?').bind(row.id),
+    env.DB.prepare('DELETE FROM report_questions WHERE report_id = ?').bind(row.id),
+    env.DB.prepare('DELETE FROM reports WHERE id = ?').bind(row.id)
+  ]);
+  return json({ok: true});
+}
+
+export async function myReports(ctx) {
+  const {env, user} = ctx;
+  if (!user) return fail('sign in first', 401);
+  const {results} = await env.DB.prepare(`${REPORT_SELECT} WHERE r.user_id = ? ORDER BY r.created_at DESC LIMIT 100`).bind(user.id).all();
+  const rows = results || [];
+  const withMatches = [];
+  for (const row of rows) {
+    let count = 0;
+    if (row.status !== 'closed') {
+      const {results: pool} = await env.DB.prepare(`${REPORT_SELECT} WHERE r.kind != ? AND r.status = 'open' AND r.moderation = 'ok' LIMIT 400`).bind(row.kind).all();
+      count = (pool || []).filter(other => scorePair(row, other).score >= 40).length;
+    }
+    const thread = await env.DB.prepare('SELECT id FROM threads WHERE report_id = ? OR other_report_id = ? ORDER BY created_at DESC LIMIT 1').bind(row.id, row.id).first();
+    withMatches.push({...ownerReport(row), matches: count, thread_id: thread ? thread.id : null});
+  }
+  return json({reports: withMatches});
+}
+
+/* ---------------- photos ---------------- */
+export async function getPhoto(ctx) {
+  const {env, params} = ctx;
+  const row = await env.DB.prepare('SELECT mime, data FROM photos WHERE id = ?').bind(params.id).first();
+  if (!row) return new Response('not found', {status: 404});
+  const binary = Uint8Array.from(atob(row.data), c => c.charCodeAt(0));
+  return new Response(binary, {
+    headers: {
+      'content-type': row.mime,
+      'cache-control': 'public, max-age=31536000, immutable',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'"
+    }
+  });
+}
+
+/* ---------------- stats ---------------- */
+export async function stats(ctx) {
+  const {env} = ctx;
+  const [reports, delivered, users] = await Promise.all([
+    env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE moderation = 'ok'").first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE status = 'closed'").first(),
+    env.DB.prepare('SELECT COUNT(*) AS n FROM users').first()
+  ]);
+  const areas = await env.DB.prepare("SELECT COUNT(DISTINCT area) AS n FROM reports WHERE moderation = 'ok' AND area IS NOT NULL").first();
+  return json({reports: reports?.n || 0, returned: delivered?.n || 0, users: users?.n || 0, areas: areas?.n || 0});
+}
+
+
+/* grouped matches for every open report the signed-in user owns */
+export async function myMatches(ctx) {
+  const {env, user} = ctx;
+  if (!user) return fail('sign in first', 401);
+  const {results: mine} = await env.DB.prepare(`${REPORT_SELECT} WHERE r.user_id = ? AND r.status != 'closed' ORDER BY r.created_at DESC LIMIT 20`).bind(user.id).all();
+  const groups = [];
+  for (const report of mine || []) {
+    const {results: pool} = await env.DB.prepare(`${REPORT_SELECT} WHERE r.kind != ? AND r.status = 'open' AND r.moderation = 'ok' LIMIT 400`).bind(report.kind).all();
+    const matches = (pool || []).map(row => {
+      const m = scorePair(report, row);
+      return {...publicReport(row), match: {score: m.score, parts: m.parts, km: m.km, days: m.days}};
+    }).filter(x => x.match.score >= 40).sort((a, b) => b.match.score - a.match.score).slice(0, 6);
+    if (matches.length) groups.push({report: publicReport(report), matches});
+  }
+  return json({groups});
+}
