@@ -21,6 +21,7 @@ function authForm(mode){
           <p class="hint">${t('auth_password_hint')}</p>
         </div>
         ${mode === 'register' ? `<div><label class="fl" for="aArea">${t('q_area')}</label><select class="select" id="aArea">${AREAS.map(a => `<option value="${a.id}">${a[LANG]}</option>`).join('')}</select></div>` : ''}
+        ${(Store.stats && Store.stats.google_ready) ? `<a class="btn btn-light" href="/api/auth/google" style="justify-content:center;text-align:center">${icon('user')} ${LANG === 'ar' ? 'كمّل بجوجل' : 'Continue with Google'}</a><div class="hint" style="text-align:center;margin:-4px 0 2px">${LANG === 'ar' ? 'أو بالحساب العادي' : 'or with your account'}</div>` : ''}
         <button class="btn btn-primary" type="submit">${mode === 'login' ? t('auth_login_btn') : t('auth_register_btn')}</button>
         <p class="hint" id="authMsg"></p>
         <p class="hint">${mode === 'login'
