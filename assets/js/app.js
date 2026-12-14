@@ -527,6 +527,16 @@ async function render(){
   if (nav) nav.classList.toggle('solid', route.name !== 'home' || window.scrollY > 40);
   setActiveNav(route.name);
   paintSession();
+  /* اللوجو: refresh كامل ويرجّع الرئيسية من الأول */
+  document.querySelectorAll('a.brand, .brand').forEach(el => {
+    if (el.tagName !== 'A') return;
+    el.addEventListener('click', ev => {
+      ev.preventDefault();
+      try { history.replaceState(null, '', location.pathname + location.search + '#/'); } catch (e) { location.hash = '#/'; }
+      window.scrollTo(0, 0);
+      location.reload();
+    });
+  });
 
   const main = $('#main');
   if (!main.dataset.painted) main.innerHTML = `<div class="wrap" style="padding-top:calc(var(--nav-h) + 60px)"><p class="hint">${t('loading')}</p></div>`;

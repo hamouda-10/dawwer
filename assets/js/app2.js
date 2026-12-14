@@ -92,17 +92,11 @@ views.report = {
 
     const stepPlace = () => `
       <div class="field-row">
-        <div><label class="fl" for="rGov">المحافظة</label>
-          <input class="input" id="rGov" list="govList" value="${esc(d.gov || '')}" placeholder="اكتب اسم المحافظة…" autocomplete="off" />
-          <datalist id="govList"></datalist></div>
-        <div><label class="fl" for="rCity">المدينة / المركز</label>
-          <input class="input" id="rCity" list="cityList" value="${esc(d.city || '')}" placeholder="اكتب اسم المدينة أو المركز…" autocomplete="off" />
-          <datalist id="cityList"></datalist></div>
+        <div><label class="fl">المحافظة</label><button id="rGov" data-value="${esc(d.gov || '')}"></button></div>
+        <div><label class="fl">المدينة / المركز</label><button id="rCity" data-value="${esc(d.city || '')}"></button></div>
       </div>
       <div class="field-row" style="margin-top:14px">
-        <div><label class="fl" for="rVillage">القرية / الحي</label>
-          <input class="input" id="rVillage" list="villageList" value="${esc(d.village || '')}" placeholder="اكتب اسم القرية أو الحي…" autocomplete="off" />
-          <datalist id="villageList"></datalist></div>
+        <div><label class="fl">القرية / الحي</label><button id="rVillage" data-value="${esc(d.village || '')}"></button></div>
         <div><label class="fl" for="rPlace">تفاصيل المكان</label>
           <input class="input" id="rPlace" value="${esc(d.place)}" placeholder="${t('ph_place')}" maxlength="140" /></div>
       </div>
@@ -147,9 +141,9 @@ views.report = {
       }
       if (d.step === 3) {
         d.place = $('#rPlace').value.trim();
-        d.gov = ($('#rGov').value || '').trim();
-        d.city = ($('#rCity').value || '').trim();
-        d.village = ($('#rVillage').value || '').trim();
+        d.gov = ($('#rGov').dataset.value || '').trim();
+        d.city = ($('#rCity').dataset.value || '').trim();
+        d.village = ($('#rVillage').dataset.value || '').trim();
       }
       if (d.step === 4) {
         d.questions[0] = {q: $('#q1').value.trim(), a: $('#a1').value.trim()};
@@ -189,59 +183,10 @@ views.report = {
         }, () => toast(t('error_generic')), {timeout: 8000});
       });
 
-      // ---- governorate → city → village cascade (searchable, native datalists) ----
-      const fill = (id, rows, key) => {
-        const list = $(id);
-        if (!list) return;
-        list.innerHTML = rows.map(r => `<option value="${esc(r[key])}"></option>`).join('');
-      };
-      try {
-        const govs = (await API.get('/geo/govs')).govs;
-        fill('#govList', govs, 'name_ar');
-      } catch (e) {}
-
-      let citiesCache = [];
-      const govsMatch = (name) => (window.__govs || []).find(x => x.name_ar === name) || null;
-      const loadCities = async () => {
-        const g = govsMatch(d.gov);
-        if (!g) return;
-        try {
-          citiesCache = (await API.get('/geo/cities?gov=' + g.id)).cities;
-          fill('#cityList', citiesCache, 'name_ar');
-        } catch (e) {}
-      };
-      API.get('/geo/govs').then(r => { window.__govs = r.govs; if (d.gov) loadCities(); }).catch(() => {});
-
-      const loadAreas = async () => {
-        const c = citiesCache.find(x => x.name_ar === d.city);
-        if (!c) return;
-        try {
-          const areas = (await API.get('/geo/areas?city=' + c.id)).areas;
-          fill('#villageList', areas, 'name_ar');
-          window.__areas = areas;
-        } catch (e) {}
-      };
-
-      $('#rGov').addEventListener('change', async () => {
-        d.gov = $('#rGov').value.trim();
-        d.city = ''; d.village = '';
-        $('#rCity').value = ''; $('#rVillage').value = '';
-        await loadCities();
-      });
-      $('#rCity').addEventListener('change', async () => {
-        d.city = $('#rCity').value.trim();
-        d.village = ''; $('#rVillage').value = '';
-        await loadAreas();
-      });
-      $('#rVillage').addEventListener('change', () => {
-        d.village = $('#rVillage').value.trim();
-        const hit = (window.__areas || []).find(a => a.name_ar === d.village);
-        if (hit && typeof hit.lat === 'number') {
-          map.setView([hit.lat, hit.lng], 15);
-          setPoint(hit.lat, hit.lng);
-        }
-      });
-      if (d.gov) loadCities();
+      // ---- governorate → city → village (shared custom picker) ----
+      if (window.DAWWER && DAWWER.geoPicker) {
+        DAWWER.geoPicker({gov:'#rGov', city:'#rCity', village:'#rVillage', onChange(){ try { readStep(); } catch (e) {} }});
+      }
     };
 
     const bind = () => {

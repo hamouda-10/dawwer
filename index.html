@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@300;400;500;700;800&family=Manrope:wght@400;500;600;700;800&family=Aref+Ruqaa:wght@400;700&display=swap" rel="stylesheet" />
 <link rel="stylesheet" href="./vendor/leaflet/leaflet.css" />
-<link rel="stylesheet" href="./assets/css/app.css?v=18" />
+<link rel="stylesheet" href="./assets/css/app.css?v=26" />
 </head>
 <body>
 <a class="skip" href="#main">تخطَّ إلى المحتوى</a>
@@ -36,12 +36,14 @@
       <a href="#/" data-nav="home" data-i18n="nav_home">الرئيسية</a>
       <a href="#/explore" data-nav="explore" data-i18n="nav_explore">استكشف</a>
       <a href="#/matches" data-nav="matches" data-i18n="nav_matches">المطابقات</a>
-      <a href="#/how" data-nav="how" data-i18n="nav_how">إزاي بيشتغل</a>
-      <a href="#/about" data-nav="about" data-i18n="nav_about">عن المنصة</a>
       <a href="#/admin" data-nav="admin" data-admin hidden>الإدارة</a>
     </nav>
     <div class="nav-actions">
       <button class="icon-btn" id="langBtn" type="button" aria-label="Switch language">EN</button>
+      <a class="btn btn-ghost nav-account" data-auth="member" href="#/profile" aria-label="حسابي">
+        <svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.8 20c.7-3.7 3.6-5.6 7.2-5.6S18.5 16.3 19.2 20"/></svg>
+        <span class="nav-account-txt">حسابي</span>
+      </a>
       <a class="btn btn-ghost nav-msg" data-auth="member" href="#/notifications" aria-label="الإشعارات">
         <svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><path d="M6.5 10a5.5 5.5 0 0 1 11 0c0 4 1.5 5.5 1.5 5.5H5S6.5 14 6.5 10Z"/><path d="M10 18.5a2 2 0 0 0 4 0"/></svg>
         <span class="dot-badge" id="msgBadge" hidden></span>
@@ -71,12 +73,13 @@
 <script src="./vendor/leaflet/leaflet.js"></script>
 <script src="./vendor/qrcode.js"></script>
 <script src="./vendor/jsQR.js"></script>
-<script src="./assets/js/i18n.js?v=18"></script>
-<script src="./assets/js/strings.js?v=18"></script>
-<script src="./assets/js/api.js?v=18"></script>
-<script src="./assets/js/app.js?v=18"></script>
-<script src="./assets/js/app2.js?v=18"></script>
-<script src="./assets/js/app3.js?v=18"></script>
+<script src="./assets/js/i18n.js?v=26"></script>
+<script src="./assets/js/strings.js?v=26"></script>
+<script src="./assets/js/api.js?v=26"></script>
+<script src="./assets/js/app.js?v=26"></script>
+<script src="./assets/js/picker.js?v=26"></script>
+<script src="./assets/js/app2.js?v=26"></script>
+<script src="./assets/js/app3.js?v=26"></script>
 <script>
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));

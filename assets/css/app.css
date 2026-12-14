@@ -359,3 +359,63 @@ label.fl{display:block;font-size:13.5px;font-weight:700;color:var(--ink-soft);ma
 
 .nav:not(.solid) .nav-msg{color:#f4ecdd;border-color:rgba(255,255,255,.28)}
 .nav:not(.solid) .nav-msg:hover{background:rgba(255,255,255,.14)}
+
+/* account button in header + Google sign-in button */
+.nav-account{display:inline-flex;align-items:center;gap:8px;min-height:44px}
+.nav-account .ic{width:18px;height:18px}
+.btn-google{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:46px;
+  background:#fff;color:#1f1f1f;border:1px solid var(--line-strong);font-weight:800;border-radius:12px}
+.btn-google:hover{background:#f7f7f5}
+.btn-google svg{flex:0 0 auto}
+@media (max-width:700px){
+  .nav-account{padding:10px 12px;min-width:44px;min-height:44px}
+  .nav-account .nav-account-txt{display:none}
+}
+
+/* header contrast: readable on the dark hero photo, WCAG AA */
+.nav:not(.solid) .nav-actions .btn-ghost,
+.nav:not(.solid) .nav-actions .nav-msg,
+.nav:not(.solid) .nav-actions .icon-btn{
+  color:#fffdf7;border:1px solid rgba(255,255,255,.55);background:rgba(12,24,22,.42);
+  backdrop-filter:blur(6px);min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center;
+}
+.nav:not(.solid) .nav-actions .btn-ghost:hover,
+.nav:not(.solid) .nav-actions .nav-msg:hover,
+.nav:not(.solid) .nav-actions .icon-btn:hover{background:rgba(12,24,22,.66);border-color:#fff}
+.nav:not(.solid) .nav-actions .btn-gold,
+.nav:not(.solid) .nav-actions a[href="#/login"]{
+  color:#20180a;background:var(--gold);border:1px solid var(--gold);font-weight:800;
+}
+.nav:not(.solid) .nav-actions a[href="#/login"]:hover{background:#e2ab3f;border-color:#e2ab3f;color:#20180a}
+.nav.solid .nav-actions .btn-ghost,
+.nav.solid .nav-actions .nav-msg,
+.nav.solid .nav-actions .icon-btn{color:#22302c;border:1px solid var(--line-strong);background:#fffdf8;min-height:44px;min-width:44px}
+.nav-links a{color:#f4ecdd}
+
+/* ---------- custom picker (governorate / city / village) ---------- */
+.gp-btn{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:48px;
+  padding:10px 14px;border:1px solid var(--line-strong);border-radius:12px;background:#fff;font:inherit;font-weight:600;
+  color:var(--ink);text-align:start;cursor:pointer}
+.gp-btn .gp-val.is-empty{color:#8a8074;font-weight:500}
+.gp-btn .gp-chev{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:2}
+.gp-btn.is-disabled{opacity:.55;cursor:not-allowed;background:#f6f2ea}
+.gp-btn[aria-expanded="true"]{border-color:var(--teal);box-shadow:0 0 0 3px rgba(18,67,63,.12)}
+.gp-panel{position:fixed;z-index:200;inset-inline:0;bottom:0;background:#fffdf8;border-radius:18px 18px 0 0;
+  box-shadow:0 -18px 50px -20px rgba(15,28,26,.45);display:flex;flex-direction:column;max-height:60vh;padding-bottom:env(safe-area-inset-bottom)}
+.gp-sheet-head{display:flex;align-items:center;justify-content:space-between;padding:12px 16px 6px;font-weight:800;font-size:14px}
+.gp-x{border:0;background:transparent;font-size:24px;line-height:1;color:#6f6559;min-width:44px;min-height:44px;cursor:pointer}
+.gp-search{margin:0 16px 8px;padding:11px 14px;border:1px solid var(--line-strong);border-radius:12px;font:inherit;min-height:46px}
+.gp-list{list-style:none;margin:0;padding:0 8px 12px;overflow-y:auto;max-height:40vh;overscroll-behavior:contain}
+.gp-item{min-height:44px;display:flex;align-items:center;padding:10px 14px;border-radius:10px;cursor:pointer;font-size:15px}
+.gp-item.is-active{background:#f1ece1}
+.gp-item.is-sel{background:rgba(18,67,63,.08);font-weight:800;color:var(--teal)}
+.gp-item.is-sel::after{content:"✓";margin-inline-start:auto;color:var(--teal)}
+.gp-empty,.gp-more{list-style:none;padding:14px;color:#6f6559;font-size:14px;text-align:center}
+.gp-open{overflow:hidden}
+@media (min-width:701px){
+  .gp-panel{position:absolute;inset-inline:auto;bottom:auto;border-radius:14px;max-height:340px;width:min(360px,92vw);
+    box-shadow:0 24px 60px -24px rgba(15,28,26,.5);border:1px solid var(--line)}
+  .gp-sheet-head{display:none}
+  .gp-search{margin:10px 10px 6px}
+  .gp-list{max-height:240px}
+}

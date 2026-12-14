@@ -1,6 +1,15 @@
 /* ============ DAWWER — auth, messages, my reports, notifications, handover, admin ============ */
 
 /* ---------------- auth ---------------- */
+function googleMark(){
+  return `<svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true" style="flex:0 0 auto">
+    <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+    <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+    <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+    <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+  </svg>`;
+}
+
 function authForm(mode){
   const next = state.route.query.next || '#/';
   return `<section class="section" style="padding-top:calc(var(--nav-h) + 40px)">
@@ -23,14 +32,14 @@ function authForm(mode){
         ${mode === 'register' ? `<div>
           <label class="fl" for="gGov">${LANG === 'ar' ? 'مكانك (اختياري)' : 'Your place (optional)'}</label>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-            <input class="input" id="gGov" list="gGovList" placeholder="${LANG === 'ar' ? 'المحافظة' : 'Governorate'}" autocomplete="off" />
-            <input class="input" id="gCity" list="gCityList" placeholder="${LANG === 'ar' ? 'المدينة / المركز' : 'City / markaz'}" autocomplete="off" />
+            <button id="gGov" data-value=""></button>
+            <button id="gCity" data-value=""></button>
           </div>
-          <input class="input" id="gVillage" list="gVillageList" placeholder="${LANG === 'ar' ? 'القرية / الحي' : 'Village / district'}" autocomplete="off" style="margin-top:10px" />
-          <datalist id="gGovList"></datalist><datalist id="gCityList"></datalist><datalist id="gVillageList"></datalist>
+          <div style="margin-top:10px"><button id="gVillage" data-value=""></button></div>
           <p class="hint">${LANG === 'ar' ? 'مش إجباري — تقدر تكمّله بعدين من حسابك.' : 'Optional - you can add it later.'}</p>
         </div>` : ''}
-        ${(Store.stats && Store.stats.google_ready) ? `<a class="btn btn-light" href="/api/auth/google" style="justify-content:center;text-align:center">${icon('user')} ${LANG === 'ar' ? 'كمّل بجوجل' : 'Continue with Google'}</a><div class="hint" style="text-align:center;margin:-4px 0 2px">${LANG === 'ar' ? 'أو بالحساب العادي' : 'or with your account'}</div>` : ''}
+        <a class="btn btn-google" href="/api/auth/google" style="justify-content:center;text-align:center;gap:10px">${googleMark()} <span>${LANG === 'ar' ? 'كمّل بجوجل' : 'Continue with Google'}</span></a>
+        <div class="hint" style="text-align:center;margin:-4px 0 2px">${LANG === 'ar' ? 'أو بالحساب العادي' : 'or with your account'}</div>
         <button class="btn btn-primary" type="submit">${mode === 'login' ? t('auth_login_btn') : t('auth_register_btn')}</button>
         <p class="hint" id="authMsg"></p>
         <p class="hint">${mode === 'login'
@@ -39,6 +48,33 @@ function authForm(mode){
       </form>
     </div>
   </section>`;
+}
+
+async function bindPlacePicker(govSel, citySel, vilSel, govList, cityList, vilList){
+  const govEl = $(govSel);
+  if (!govEl) return;
+  const fillList = (id, rows) => { const l = $(id); if (l) l.innerHTML = rows.map(r => `<option value="${esc(r.name_ar)}"></option>`).join(''); };
+  let govs = [], cities = [];
+  try { govs = (await API.get('/geo/govs')).govs; fillList(govList, govs); } catch (e) {}
+  const startGov = govEl.value.trim();
+  govEl.addEventListener('change', async () => {
+    $(citySel).value = ''; $(vilSel).value = '';
+    fillList(cityList, []); fillList(vilList, []);
+    const g = govs.find(x => x.name_ar === govEl.value.trim());
+    if (!g) return;
+    try { cities = (await API.get('/geo/cities?gov=' + g.id)).cities; fillList(cityList, cities); } catch (e) {}
+  });
+  $(citySel).addEventListener('change', async () => {
+    $(vilSel).value = '';
+    fillList(vilList, []);
+    const c = cities.find(x => x.name_ar === $(citySel).value.trim());
+    if (!c) return;
+    try { const areas = (await API.get('/geo/areas?city=' + c.id)).areas; fillList(vilList, areas); } catch (e) {}
+  });
+  if (startGov) {
+    const g = govs.find(x => x.name_ar === startGov);
+    if (g) { try { cities = (await API.get('/geo/cities?gov=' + g.id)).cities; fillList(cityList, cities); } catch (e) {} }
+  }
 }
 
 async function bindGeoPicker(){
@@ -66,7 +102,7 @@ async function bindGeoPicker(){
 function bindAuth(mode){
   const form = $('#authForm');
   if (!form) return;
-  if (mode === 'register') bindGeoPicker();
+  if (mode === 'register') DAWWER.geoPicker({gov:'#gGov', city:'#gCity', village:'#gVillage'});
   const next = state.route.query.next || '#/';
   form.addEventListener('submit', async e => {
     e.preventDefault();
@@ -77,9 +113,9 @@ function bindAuth(mode){
       const body = {handle: $('#aHandle').value.trim().toLowerCase(), password: $('#aPass').value};
       if (mode === 'register') {
         body.display_name = $('#aName').value.trim();
-        body.gov = $('#gGov').value.trim();
-        body.city = $('#gCity').value.trim();
-        body.village = $('#gVillage').value.trim();
+        body.gov = ($('#gGov').dataset.value || '').trim();
+        body.city = ($('#gCity').dataset.value || '').trim();
+        body.village = ($('#gVillage').dataset.value || '').trim();
       }
       const res = await API.post(mode === 'login' ? '/auth/login' : '/auth/register', body);
       Store.user = res.user;
@@ -325,27 +361,103 @@ views.profile = {
     if (!Store.user) {
       return `<section class="section" style="padding-top:calc(var(--nav-h) + 50px)"><div class="wrap" style="max-width:620px"><div class="form-card" style="text-align:center"><h2 class="h2" style="font-size:24px">${t('auth_need')}</h2><div style="display:flex;gap:10px;justify-content:center;margin-top:18px"><a class="btn btn-primary" href="#/login?next=${encodeURIComponent('#/profile')}">${t('nav_login')}</a><a class="btn btn-ghost" href="#/register?next=${encodeURIComponent('#/profile')}">${t('nav_register')}</a></div></div></div></section>`;
     }
+    try { const me = await API.get('/auth/me'); if (me && me.user) Store.user = me.user; } catch (e) {}
     const u = Store.user;
-    return `<section class="section" style="padding-top:calc(var(--nav-h) + 34px)">
-      <div class="wrap" style="max-width:720px">
+    const welcome = state.route.query.welcome === '1' || !u.gov;
+    let reports = [];
+    try { reports = (await API.get('/me/reports')).reports; } catch (e) {}
+    return `<section class="section" style="padding-top:calc(var(--nav-h) + 30px)">
+      <div class="wrap" style="max-width:820px">
         <span class="eyebrow">${LANG === 'ar' ? 'حسابك' : 'Your account'}</span>
-        <h1 class="h1" style="font-size:clamp(28px,4vw,44px)">${t('profile_title')}</h1>
-        <div class="form-card" style="margin-top:24px;display:grid;gap:14px">
-          <div><label class="fl">${t('auth_handle')}</label><input class="input" value="@${esc(u.handle)}" disabled dir="ltr" /></div>
-          <div><label class="fl">${t('auth_name')}</label><input class="input" value="${esc(u.display_name)}" disabled /></div>
-          <div><label class="fl">${t('q_area')}</label><input class="input" value="${esc(areaName(u.area))}" disabled /></div>
-          <div><label class="fl">${LANG === 'ar' ? 'التقييم' : 'Rating'}</label><input class="input" value="${u.rating ? '★ ' + u.rating + ' (' + u.rating_count + ')' : (LANG === 'ar' ? 'لسه مفيش تقييم' : 'no ratings yet')}" disabled /></div>
-          <div><label class="fl">${LANG === 'ar' ? 'الدور' : 'Role'}</label><input class="input" value="${u.role === 'admin' ? (LANG === 'ar' ? 'مدير المنصة' : 'admin') : (LANG === 'ar' ? 'مستخدم' : 'member')}" disabled /></div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap">
-            <a class="btn btn-ghost btn-sm" href="#/notifications">${icon('bell')} ${t('nav_alerts')}</a>
+        <h1 class="h1" style="font-size:clamp(26px,4vw,40px)">${t('profile_title')}</h1>
+
+        ${welcome ? `<div class="card" style="margin-top:16px;padding:16px;border-inline-start:4px solid var(--gold,#c98a2b);background:#fffaf0">
+          <b style="display:block;margin-bottom:4px">${LANG === 'ar' ? 'خطوة أخيرة: كمّل عنوانك' : 'One last step: add your place'}</b>
+          <span class="hint">${LANG === 'ar' ? 'اختار محافظتك ومدينتك ووريتك عشان البلاغات القريبة منك تظهرلك.' : 'Pick your governorate, city and village so nearby reports reach you.'}</span>
+        </div>` : ''}
+
+        <div class="form-card" style="margin-top:20px;display:grid;gap:14px">
+          <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+            <div style="width:56px;height:56px;border-radius:50%;background:var(--teal,#12433f);color:#fff;display:grid;place-items:center;font-weight:800;font-size:20px">${esc((u.display_name || u.handle || '?').trim().charAt(0))}</div>
+            <div style="min-width:0">
+              <b style="font-size:17px;display:block">${esc(u.display_name)}</b>
+              <span class="hint" dir="ltr">@${esc(u.handle)}${u.email ? ' · ' + esc(u.email) : ''}</span>
+            </div>
+          </div>
+
+          <div><label class="fl" for="pName">${t('auth_name')}</label><input class="input" id="pName" value="${esc(u.display_name)}" maxlength="40" /></div>
+
+          <div>
+            <label class="fl">${LANG === 'ar' ? 'مكانك' : 'Your place'}</label>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+              <button id="pGov" data-value="${esc(u.gov || '')}"></button>
+              <button id="pCity" data-value="${esc(u.city || '')}"></button>
+            </div>
+            <div style="margin-top:10px"><button id="pVillage" data-value="${esc(u.village || '')}"></button></div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <div><label class="fl">${LANG === 'ar' ? 'تاريخ الانضمام' : 'Joined'}</label><input class="input" value="${fmtDate(u.created_at)}" disabled /></div>
+            <div><label class="fl">${LANG === 'ar' ? 'التقييم' : 'Rating'}</label><input class="input" value="${u.rating ? '★ ' + u.rating + ' (' + u.rating_count + ')' : (LANG === 'ar' ? 'لسه مفيش تقييم' : 'no ratings yet')}" disabled /></div>
+          </div>
+
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+            <button class="btn btn-primary" id="pSave">${LANG === 'ar' ? 'احفظ التعديلات' : 'Save changes'}</button>
+            <a class="btn btn-ghost btn-sm" href="#/my">${icon('docs')} ${t('my_title')}</a>
             ${u.role === 'admin' ? `<a class="btn btn-ghost btn-sm" href="#/admin">${icon('shield')} ${t('nav_admin')}</a>` : ''}
             <button class="btn btn-ghost btn-sm" id="profileLogout" style="color:var(--rust)">${t('nav_logout')}</button>
+          </div>
+          <p class="hint" id="pMsg"></p>
+        </div>
+
+        <div style="margin-top:28px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+            <h2 class="h2" style="font-size:22px">${LANG === 'ar' ? 'بلاغاتك وحالتها' : 'Your reports'}</h2>
+            <a class="btn btn-teal btn-sm" href="#/report">${icon('plus')} ${t('cta_btn')}</a>
+          </div>
+          <div class="grid" style="margin-top:14px;gap:10px">
+            ${reports.length ? reports.map(r => `
+              <div class="card" style="padding:12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+                <img src="${photoOf(r)}" alt="" style="width:60px;height:60px;border-radius:10px;object-fit:cover" />
+                <div style="flex:1;min-width:170px">
+                  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:3px">
+                    <span class="pill ${r.kind === 'lost' ? 'pill-lost' : 'pill-found'}">${r.kind === 'lost' ? t('filter_lost') : t('filter_found')}</span>
+                    ${statusPill(r)}
+                    <span class="pill pill-neutral">${esc(r.code || '')}</span>
+                  </div>
+                  <b style="font-size:15px">${esc(r.title)}</b>
+                  <div class="hint">${r.matches} ${LANG === 'ar' ? 'مطابقة' : 'matches'}${r.thread_id ? ' · ' + (LANG === 'ar' ? 'فيه محادثة' : 'chat open') : ''}</div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <a class="btn btn-ghost btn-sm" href="#/item/${r.id}">${t('view')}</a>
+                  ${r.thread_id ? `<a class="btn btn-teal btn-sm" href="#/thread/${r.thread_id}">${icon('chat')}</a>` : ''}
+                </div>
+              </div>`).join('') : emptyState('docs', t('empty_mine'), `<a class="btn btn-teal btn-sm" href="#/report">${t('cta_btn')}</a>`)}
           </div>
         </div>
       </div>
     </section>`;
   },
   after(){
+    DAWWER.geoPicker({gov:'#pGov', city:'#pCity', village:'#pVillage'});
+    const save = $('#pSave');
+    if (save) save.addEventListener('click', async () => {
+      const msg = $('#pMsg');
+      save.disabled = true;
+      try {
+        const res = await API.patch('/auth/me', {
+          display_name: $('#pName').value.trim(),
+          gov: ($('#pGov').dataset.value || '').trim(), city: ($('#pCity').dataset.value || '').trim(), village: ($('#pVillage').dataset.value || '').trim()
+        });
+        Store.user = res.user;
+        toast(LANG === 'ar' ? 'اتحفظ' : 'Saved');
+        if (!res.user.gov && msg) msg.textContent = LANG === 'ar' ? 'لسه محتاج تختار المحافظة.' : 'Pick a governorate to finish.';
+        render();
+      } catch (e) {
+        if (msg) msg.innerHTML = `<span style="color:var(--rust);font-weight:700">${esc(e.message || t('error_generic'))}</span>`;
+        save.disabled = false;
+      }
+    });
     const btn = $('#profileLogout');
     if (btn) btn.addEventListener('click', async () => {
       await API.post('/auth/logout');
