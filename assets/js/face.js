@@ -1,4 +1,4 @@
-/* DAWWER — تحقق الوش الحي (كاميرا أمامية + وش واحد + liveness + وصف رياضي محلي) */
+/* DAWWER — تحقق الوش الحي: كاميرا أمامية + وش واحد + فحص إضاءة + لقطة ومعاينة (بدون أي خدمة خارجية) */
 (function(){
   const FACE = window.DAWWER_FACE = {};
   let modelsPromise = null;
@@ -29,44 +29,77 @@
   };
 
   const eyeOpen = (pts) => {
-    /* rough eye-aspect-ratio from 68 landmarks */
     const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
     const left = d(pts[37], pts[41]) / Math.max(1, d(pts[36], pts[39]));
     const right = d(pts[43], pts[47]) / Math.max(1, d(pts[42], pts[45]));
     return (left + right) / 2;
   };
 
+  /* متوسط الإضاءة جوه منطقة الوش (0 = أسود، 255 = أبيض) */
+  function brightness(video, box){
+    const c = document.createElement('canvas');
+    const w = 64, h = 64;
+    c.width = w; c.height = h;
+    const ctx = c.getContext('2d', {willReadFrequently: true});
+    try {
+      ctx.drawImage(video, box.x, box.y, box.width, box.height, 0, 0, w, h);
+      const data = ctx.getImageData(0, 0, w, h).data;
+      let sum = 0;
+      for (let i = 0; i < data.length; i += 4) sum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      return sum / (data.length / 4);
+    } catch (e) { return 128; }
+  }
+
   FACE.start = function(opts){
     const video = opts.video;
     const statusEl = opts.status;
     const onDone = opts.onDone;
     const onError = opts.onError;
-    let stream = null, raf = null, stopped = false;
-    let blinked = false, stable = 0, bestDescriptor = null;
+    const onReady = opts.onReady || function(){};
+    let stream = null, raf = null, stopped = false, paused = false;
+    let latest = null, lastSnapshot = null;
 
     const say = (msg) => { if (statusEl) statusEl.textContent = msg; };
 
+    async function stopStream(){
+      if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+      if (video) { try { video.srcObject = null; } catch (e) {} }
+    }
     async function stop(){
       stopped = true;
       if (raf) cancelAnimationFrame(raf);
-      if (stream) stream.getTracks().forEach(t => t.stop());
-      if (video) { try { video.srcObject = null; } catch (e) {} }
+      await stopStream();
+    }
+
+    function snapshot(){
+      try {
+        const c = document.createElement('canvas');
+        c.width = video.videoWidth || 640;
+        c.height = video.videoHeight || 480;
+        c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+        return c.toDataURL('image/jpeg', 0.72);
+      } catch (e) { return null; }
     }
 
     async function run(){
       say('بنجهّز الكاميرا…');
-      try {
-        await FACE.loadModels();
-      } catch (e) {
-        onError('مقدرناش نحمّل مكتبة الكشف. اتأكد من النت وجرّب تاني.');
-        return stop();
+      try { await FACE.loadModels(); }
+      catch (e) { onError('مقدرناش نحمّل مكتبة الكشف. اتأكد من النت وجرّب تاني.'); return; }
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        onError(window.isSecureContext === false
+          ? 'الكاميرا مش شغالة لأن الصفحة مش HTTPS. افتح الموقع بـhttps وجرّب تاني.'
+          : 'المتصفح ده مش بيدعم الكاميرا. جرّب Chrome أو Safari من موبايلك.');
+        return;
       }
       try {
         stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'user', width: {ideal: 640}, height: {ideal: 480}}, audio: false});
       } catch (e) {
-        const msg = (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError'))
-          ? 'لازم تسمح للموقع يستخدم الكاميرا، وبعدين جرّب تاني. (لازم يكون الموقع HTTPS)'
-          : (e && e.name === 'NotFoundError') ? 'مفيش كاميرا متاحة على الجهاز ده.'
+        const name = e && e.name;
+        const msg = (name === 'NotAllowedError' || name === 'SecurityError')
+          ? 'لازم تسمح للموقع يستخدم الكاميرا من إعدادات المتصفح، وبعدين جرّب تاني. (لازم يكون الموقع HTTPS)'
+          : name === 'NotFoundError' ? 'مفيش كاميرا متاحة على الجهاز ده.'
+          : name === 'NotReadableError' ? 'الكاميرا مشغولة بتطبيق تاني. اقفل التطبيقات التانية وجرّب.'
           : 'مقدرناش نفتح الكاميرا. جرّب تاني.';
         onError(msg);
         return;
@@ -81,43 +114,60 @@
 
       const tick = async () => {
         if (stopped) return;
+        if (paused) { raf = requestAnimationFrame(tick); return; }
         try {
           const res = await faceapi.detectSingleFace(video, options).withFaceLandmarks(true).withFaceDescriptor();
-          if (!res) { stable = 0; say('مش شايفين وش. قرّب شوية واستقبل الكاميرا.'); }
-          else {
+          if (!res) {
+            latest = null; onReady(false);
+            say('مفيش وش واضح — قرّب شوية واستقبل الكاميرا.');
+          } else {
             const box = res.detection.box;
             const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
             const cx = (box.x + box.width / 2) / vw, cy = (box.y + box.height / 2) / vh;
             const size = box.width / vw;
             const eyes = eyeOpen(res.landmarks.positions);
-            if (cx < 0.3 || cx > 0.7 || cy < 0.25 || cy > 0.75) { stable = 0; say('خلّي وشك في النص بالظبط.'); }
-            else if (size < 0.22) { stable = 0; say('قرّب من الكاميرا شوية.'); }
-            else if (eyes < 0.18) { blinked = true; stable = 0; say('تمام، افتح عينك تاني…'); }
-            else if (!blinked) { stable = 0; say('ارمش مرة واحدة عشان نتأكد إنك مش صورة.'); }
+            const lum = brightness(video, box);
+            if (lum < 55) { latest = null; onReady(false); say('النور مش كفاية — قف في مكان مضيء أو خلّي النور قدامك.'); }
+            else if (lum > 245) { latest = null; onReady(false); say('النور قوي أوي — ابعد عن الشمس المباشرة شوية.'); }
+            else if (cx < 0.28 || cx > 0.72 || cy < 0.22 || cy > 0.78) { latest = null; onReady(false); say('خلّي وشك في النص بالظبط.'); }
+            else if (size < 0.2) { latest = null; onReady(false); say('قرّب من الكاميرا شوية.'); }
+            else if (eyes < 0.13) { latest = null; onReady(false); say('افتح عينك واستقبل الكاميرا.'); }
             else {
-              stable += 1;
-              bestDescriptor = Array.from(res.descriptor);
-              say(stable >= 2 ? 'تم التحقق ✅' : 'ثبّت لحظة…');
-              if (stable >= 2) {
-                await stop();
-                onDone(bestDescriptor);
-                return;
-              }
+              latest = Array.from(res.descriptor);
+              onReady(true);
+              say('تمام — دوس "التقط الصورة".');
             }
           }
-        } catch (e) {
-          /* ignore single-frame errors, keep looping */
-        }
+        } catch (e) { /* ignore single-frame errors */ }
         raf = requestAnimationFrame(tick);
       };
       tick();
     }
 
     run();
-    return {stop};
+
+    return {
+      stop,
+      /* بترجع {descriptor, snapshot} لو فيه وش واضح، أو null */
+      capture(){
+        if (!latest) return null;
+        lastSnapshot = snapshot();
+        paused = true;
+        return {descriptor: latest, snapshot: lastSnapshot};
+      },
+      resume(){
+        paused = false;
+        latest = null;
+        onReady(false);
+      },
+      use(){
+        const desc = latest;
+        stop().then(() => onDone(desc));
+        return !!desc;
+      }
+    };
   };
 
-  /* compare two 128-d descriptors (euclidean distance; < 0.6 = same person) */
   FACE.distance = function(a, b){
     if (!a || !b || a.length !== b.length) return 1;
     let sum = 0;

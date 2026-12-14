@@ -523,6 +523,12 @@ views.profile = {
     const save = $('#pSave');
     if (save) save.addEventListener('click', async () => {
       const msg = $('#pMsg');
+      const govVal = ($('#pGov').dataset.value || '').trim();
+      const cityVal = ($('#pCity').dataset.value || '').trim();
+      if (govVal && !cityVal) {
+        if (msg) msg.innerHTML = `<span style="color:var(--rust);font-weight:700">اختار المدينة كمان قبل الحفظ.</span>`;
+        return;
+      }
       save.disabled = true;
       try {
         const res = await API.patch('/auth/me', {
@@ -530,8 +536,8 @@ views.profile = {
           gov: ($('#pGov').dataset.value || '').trim(), city: ($('#pCity').dataset.value || '').trim(), village: ($('#pVillage').dataset.value || '').trim()
         });
         Store.user = res.user;
+        if (msg) msg.innerHTML = `<span style="color:var(--teal);font-weight:700">اتحفظ: ${esc([res.user.gov, res.user.city, res.user.village].filter(Boolean).join(' · ') || '—')}</span>`;
         toast(LANG === 'ar' ? 'اتحفظ' : 'Saved');
-        if (!res.user.gov && msg) msg.textContent = LANG === 'ar' ? 'لسه محتاج تختار المحافظة.' : 'Pick a governorate to finish.';
         render();
       } catch (e) {
         if (msg) msg.innerHTML = `<span style="color:var(--rust);font-weight:700">${esc(e.message || t('error_generic'))}</span>`;
@@ -730,8 +736,33 @@ views.scan = {
 views.admin = {
   title: 'الإدارة | دَوَّر',
   async render(){
-    if (!Store.user || Store.user.role !== 'admin') {
-      return `<section class="section" style="padding-top:calc(var(--nav-h) + 60px)"><div class="wrap">${emptyState('shield', t('admin_need'), `<a class="btn btn-teal btn-sm" href="#/">${t('back_home')}</a>`)}</div></section>`;
+    let sess = {setup_required: false, admin: null};
+    try { sess = await API.get('/admin/session'); } catch (e) {}
+    const back = encodeURIComponent('#/admin');
+    if (sess.setup_required) {
+      return `<section class="section" style="padding-top:calc(var(--nav-h) + 50px)"><div class="wrap" style="max-width:520px">
+        <div class="form-card" style="display:grid;gap:14px">
+          <span class="eyebrow">${LANG === 'ar' ? 'أول مرة' : 'First time'}</span>
+          <h1 class="h1" style="font-size:clamp(24px,4vw,32px)">${LANG === 'ar' ? 'إعداد حساب الأدمن' : 'Set up admin'}</h1>
+          <p class="hint">${LANG === 'ar' ? 'الحساب ده منفصل تمامًا عن حسابات المستخدمين وجوجل. الباسورد بيتخزن مشفّر (PBKDF2-SHA256) ومحدش يقدر يقراه — حتى إحنا.' : 'Separate admin account.'}</p>
+          <div><label class="fl" for="suUser">${LANG === 'ar' ? 'اسم المستخدم' : 'Username'}</label><input class="input" id="suUser" dir="ltr" autocomplete="username" /></div>
+          <div><label class="fl" for="suPass">${LANG === 'ar' ? 'الباسورد (10 حروف على الأقل)' : 'Password'}</label><input class="input" id="suPass" type="password" dir="ltr" autocomplete="new-password" /></div>
+          <div><label class="fl" for="suPass2">${LANG === 'ar' ? 'أكد الباسورد' : 'Confirm'}</label><input class="input" id="suPass2" type="password" dir="ltr" autocomplete="new-password" /></div>
+          <button class="btn btn-primary" id="suBtn">${LANG === 'ar' ? 'إنشاء حساب الأدمن' : 'Create admin'}</button>
+          <p class="hint" id="suMsg"></p>
+        </div></div></section>`;
+    }
+    if (!sess.admin) {
+      return `<section class="section" style="padding-top:calc(var(--nav-h) + 50px)"><div class="wrap" style="max-width:480px">
+        <div class="form-card" style="display:grid;gap:14px">
+          <span class="eyebrow">${LANG === 'ar' ? 'دخول الإدارة' : 'Admin sign in'}</span>
+          <h1 class="h1" style="font-size:clamp(24px,4vw,32px)">${LANG === 'ar' ? 'لوحة الإدارة' : 'Admin panel'}</h1>
+          <div><label class="fl" for="adUser">${LANG === 'ar' ? 'اسم المستخدم' : 'Username'}</label><input class="input" id="adUser" dir="ltr" autocomplete="username" /></div>
+          <div><label class="fl" for="adPass">${LANG === 'ar' ? 'الباسورد' : 'Password'}</label><input class="input" id="adPass" type="password" dir="ltr" autocomplete="current-password" /></div>
+          <button class="btn btn-primary" id="adLogin">${LANG === 'ar' ? 'دخول' : 'Sign in'}</button>
+          <p class="hint" id="adMsg"></p>
+          <a class="hint" href="#/">${LANG === 'ar' ? 'رجوع للموقع' : 'Back to site'}</a>
+        </div></div></section>`;
     }
     const tab = state.route.query.tab || 'reports';
     const q = state.route.query.q || '';
@@ -829,6 +860,10 @@ views.admin = {
       <div class="wrap" style="max-width:1000px">
         <span class="eyebrow">${LANG === 'ar' ? 'لوحة التحكم' : 'Control panel'}</span>
         <h1 class="h1" style="font-size:clamp(26px,4vw,38px)">${LANG === 'ar' ? 'الإدارة' : 'Admin'}</h1>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <span class="hint">${LANG === 'ar' ? 'مسجل كأدمن:' : 'Signed in as'} <b>${esc(sess.admin.username)}</b></span>
+          <button class="btn btn-ghost btn-sm" id="adminLogout">${LANG === 'ar' ? 'خروج' : 'Sign out'}</button>
+        </div>
         <div class="admin-tabs">
           ${tabs.map(([id, label]) => `<a href="#/admin?tab=${id}" class="${tab === id ? 'is-on' : ''}">${label}</a>`).join('')}
         </div>
@@ -837,6 +872,40 @@ views.admin = {
     </section>`;
   },
   after(){
+    const suBtn = $('#suBtn');
+    if (suBtn) suBtn.addEventListener('click', async () => {
+      const msg = $('#suMsg');
+      const username = $('#suUser').value.trim();
+      const pass = $('#suPass').value;
+      if ($('#suPass2').value !== pass) { msg.innerHTML = '<span style="color:var(--rust);font-weight:700">الباسورد مش متطابق.</span>'; return; }
+      suBtn.disabled = true;
+      try {
+        await API.post('/admin/setup', {username, password: pass});
+        toast('اتعمل حساب الأدمن');
+        render();
+      } catch (e) {
+        msg.innerHTML = `<span style="color:var(--rust);font-weight:700">${esc(e.message || 'حصلت مشكلة')}</span>`;
+        suBtn.disabled = false;
+      }
+    });
+    const adLogin = $('#adLogin');
+    if (adLogin) adLogin.addEventListener('click', async () => {
+      const msg = $('#adMsg');
+      adLogin.disabled = true;
+      try {
+        await API.post('/admin/login', {username: $('#adUser').value.trim(), password: $('#adPass').value});
+        render();
+      } catch (e) {
+        msg.innerHTML = `<span style="color:var(--rust);font-weight:700">${esc(e.message || 'حصلت مشكلة')}</span>`;
+        adLogin.disabled = false;
+      }
+    });
+    const adOut = $('#adminLogout');
+    if (adOut) adOut.addEventListener('click', async () => {
+      try { await API.post('/admin/logout'); } catch (e) {}
+      location.hash = '#/';
+      render();
+    });
     const tab = state.route.query.tab || 'reports';
     const go = (patch) => {
       const qs = new URLSearchParams(Object.assign({tab}, state.route.query, patch));
@@ -929,11 +998,15 @@ views.face = {
 
           <div class="face-stage">
             <video id="faceVideo" autoplay playsinline muted></video>
+            <img id="facePreview" alt="" hidden />
             <div class="face-ring" aria-hidden="true"></div>
           </div>
           <p class="hint" id="faceStatus">${LANG === 'ar' ? 'اضغط "ابدأ" وخلّي وشك في النص.' : 'Press start.'}</p>
           <div style="display:flex;gap:10px;flex-wrap:wrap">
             <button class="btn btn-primary" id="faceStart">${icon('camera')} ${LANG === 'ar' ? 'ابدأ' : 'Start'}</button>
+            <button class="btn btn-teal" id="faceCapture" hidden disabled>${LANG === 'ar' ? 'التقط الصورة' : 'Take photo'}</button>
+            <button class="btn btn-primary" id="faceUse" hidden>${LANG === 'ar' ? 'استخدم الصورة' : 'Use photo'}</button>
+            <button class="btn btn-ghost" id="faceAgain" hidden>${LANG === 'ar' ? 'التقط تاني' : 'Retake'}</button>
             <button class="btn btn-ghost" id="faceRetry" hidden>${LANG === 'ar' ? 'جرّب تاني' : 'Retry'}</button>
             <a class="btn btn-ghost" href="#/profile">${LANG === 'ar' ? 'رجوع لحسابي' : 'Back'}</a>
           </div>
@@ -951,6 +1024,12 @@ views.face = {
     if (!video || !startBtn) return;
     let ctrl = null;
 
+    const captureBtn = $('#faceCapture');
+    const useBtn = $('#faceUse');
+    const againBtn = $('#faceAgain');
+    const preview = $('#facePreview');
+    let pending = null;
+
     const begin = () => {
       if (!DAWWER_FACE) { statusEl.textContent = 'مكتبة الكشف مش موجودة، حدّث الصفحة وجرّب تاني.'; return; }
       if (mode !== 'test' && !$('#faceConsent').checked) { statusEl.textContent = 'لازم توافق الأول على استخدام الكاميرا.'; return; }
@@ -959,8 +1038,10 @@ views.face = {
       ctrl = DAWWER_FACE.start({
         video,
         status: statusEl,
+        onReady: (ok) => { if (ctrl) { captureBtn.hidden = false; captureBtn.disabled = !ok; } },
         onDone: async (descriptor) => {
           statusEl.textContent = 'بنتأكد من الوش…';
+          captureBtn.hidden = true; useBtn.hidden = true; againBtn.hidden = true;
           try {
             if (mode === 'test') {
               const res = await API.post('/me/face/check', {descriptor});
@@ -990,6 +1071,45 @@ views.face = {
 
     startBtn.addEventListener('click', begin);
     retryBtn.addEventListener('click', begin);
+    if (captureBtn) captureBtn.addEventListener('click', () => {
+      const shot = ctrl && ctrl.capture();
+      if (!shot) { statusEl.textContent = 'مفيش وش واضح، جرّب تاني في نور أحسن.'; return; }
+      pending = shot.descriptor;
+      if (shot.snapshot) { preview.src = shot.snapshot; preview.hidden = false; }
+      captureBtn.hidden = true;
+      useBtn.hidden = false;
+      againBtn.hidden = false;
+      statusEl.textContent = 'شوف الصورة — لو مظبوطة دوس "استخدم الصورة".';
+    });
+    if (useBtn) useBtn.addEventListener('click', async () => {
+      if (!pending) return;
+      useBtn.disabled = true;
+      const descriptor = pending;
+      statusEl.textContent = 'بنتأكد من الوش…';
+      try {
+        if (mode === 'test') {
+          const res = await API.post('/me/face/check', {descriptor});
+          statusEl.innerHTML = res.match
+            ? `<b style="color:var(--teal)">تمام — ده نفس الوش المسجل ✅ (فرق ${res.distance})</b>`
+            : `<b style="color:var(--rust)">الوش ده مش مطابق للوش المسجل (فرق ${res.distance})</b>`;
+        } else {
+          await API.post('/me/face', {descriptor, consent: true});
+          toast('وشك اتسجل');
+          location.hash = '#/profile';
+          return;
+        }
+      } catch (e) {
+        statusEl.innerHTML = `<span style="color:var(--rust);font-weight:700">${esc(e.message || 'حصلت مشكلة، جرّب تاني')}</span>`;
+      }
+      useBtn.disabled = false;
+    });
+    if (againBtn) againBtn.addEventListener('click', () => {
+      pending = null;
+      preview.hidden = true; preview.removeAttribute('src');
+      useBtn.hidden = true; againBtn.hidden = true; captureBtn.hidden = false;
+      if (ctrl) ctrl.resume();
+      statusEl.textContent = 'خلّي وشك في النص جوه الدايرة…';
+    });
     window.addEventListener('hashchange', () => { if (ctrl) ctrl.stop(); }, {once: true});
   }
 };
