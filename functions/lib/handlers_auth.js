@@ -17,6 +17,7 @@ export function publicReport(row) {
     approx: {lat: row.approx_lat, lng: row.approx_lng},
     event_date: row.event_date, created_at: row.created_at, status: row.status,
     photo: row.photo_id ? '/api/photos/' + row.photo_id : null,
+    questions_count: row.questions_count != null ? row.questions_count : 0,
     photos: row.photo_count || (row.photo_id ? 1 : 0),
     match: row.match_score != null ? {score: row.match_score, parts: row.match_parts, km: row.match_km, days: row.match_days} : undefined
   };
@@ -34,7 +35,8 @@ export function ownerReport(row, questions) {
 
 const REPORT_SELECT = `SELECT r.*,
   (SELECT p.id FROM photos p WHERE p.report_id = r.id ORDER BY p.position LIMIT 1) AS photo_id,
-  (SELECT COUNT(*) FROM photos p WHERE p.report_id = r.id) AS photo_count
+  (SELECT COUNT(*) FROM photos p WHERE p.report_id = r.id) AS photo_count,
+  (SELECT COUNT(*) FROM report_questions q WHERE q.report_id = r.id) AS questions_count
   FROM reports r`;
 
 /* ---------------- auth ---------------- */
@@ -215,8 +217,7 @@ export async function createReport(ctx) {
     const answer = str(q.answer, {min: 2, max: 120});
     if (prompt && answer) cleanQuestions.push({prompt, answer});
   }
-  if (!cleanQuestions.length) return fail('لازم سؤال تحقق واحد على الأقل', 422);
-  if (kind === 'found' && cleanQuestions.length < 2) return fail('بلاغ العثور لازم سؤالين تحقق على الأقل عشان صاحبه يقدر يثبته', 422);
+  /* أسئلة إثبات الملكية اختيارية تمامًا — المحادثة هي وسيلة الإثبات الأساسية */
 
   const photos = Array.isArray(data.photos) ? data.photos.slice(0, 2) : [];
   const cleanPhotos = [];

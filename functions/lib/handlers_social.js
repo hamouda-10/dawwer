@@ -7,7 +7,7 @@ import {scorePair} from './match.js';
 import {publicReport} from './handlers_auth.js';
 
 async function reportRow(env, id) {
-  return env.DB.prepare(`SELECT r.*, (SELECT p.id FROM photos p WHERE p.report_id = r.id ORDER BY p.position LIMIT 1) AS photo_id FROM reports r WHERE r.id = ?`).bind(id).first();
+  return env.DB.prepare(`SELECT r.*, (SELECT p.id FROM photos p WHERE p.report_id = r.id ORDER BY p.position LIMIT 1) AS photo_id, (SELECT COUNT(*) FROM report_questions q WHERE q.report_id = r.id) AS questions_count FROM reports r WHERE r.id = ?`).bind(id).first();
 }
 
 /* ---------------- open a chat without answering questions ---------------- */
@@ -289,17 +289,7 @@ export async function confirmHandover(ctx) {
   if (!code || !thread.handover_code) return fail('لسه مفيش كود تسليم', 422);
   if (code.trim().toUpperCase() !== thread.handover_code.toUpperCase()) return fail('كود التسليم غلط', 403);
 
-  /* face check at handover: whoever is confirming must match their enrolled face */
-  const me = await env.DB.prepare('SELECT face_descriptor FROM users WHERE id = ?').bind(user.id).first();
-  if (me && me.face_descriptor) {
-    const desc = Array.isArray(data.descriptor) ? data.descriptor : null;
-    if (!desc || desc.length !== 128) return fail('لازم تأكد وشك قبل تأكيد التسليم — افتح صفحة التحقق وجرّب تاني', 428);
-    const stored = JSON.parse(me.face_descriptor);
-    let sum = 0;
-    for (let i = 0; i < 128; i++) { const d = (stored[i] || 0) - (Number(desc[i]) || 0); sum += d * d; }
-    const distance = Math.sqrt(sum);
-    if (distance >= 0.6) return fail('الوش مش مطابق للمسجل — جرّب تاني', 403);
-  }
+  /* تحقق الوش اختياري تمامًا في الحساب — التسليم بيتم بكود التسليم بس، من غير أي شرط تحقق */
 
   const at = nowISO();
   await env.DB.batch([

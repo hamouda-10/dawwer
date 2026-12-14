@@ -220,7 +220,6 @@ views.thread = {
               <div class="hint">${esc(data.other_report ? data.other_report.title : '')}${data.other.rating ? ` · ★ ${data.other.rating}` : ''}</div>
             </div>
             <span class="pill pill-gold">${th.score}% ${t('score')}</span>
-            <span class="pill ${th.verified ? 'pill-found' : 'pill-neutral'}">${th.verified ? (LANG === 'ar' ? 'عدّى التحقق' : 'verified') : (LANG === 'ar' ? 'لسه مااتحققش' : 'not verified')}</span>
             <span class="pill ${closed ? 'pill-found' : 'pill-neutral'}">${closed ? t('status_closed') : t('status_open')}</span>
           </div>
           <div class="msgs" id="msgs">
@@ -479,7 +478,7 @@ views.profile = {
 
           <div style="border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:8px">
             <b style="font-size:14.5px">${LANG === 'ar' ? 'تحقق الوش' : 'Face check'}</b>
-            <span class="hint">${faceEnrolled ? (LANG === 'ar' ? 'وشك متسجل — بنستخدمه للتأكيد عند التسليم.' : 'Enrolled.') : (LANG === 'ar' ? 'لسه مسجلتش وشك. التحقق ده على مستوى المنتج (مش تحقق هوية حكومي).' : 'Not enrolled yet.')}</span>
+            <span class="hint">${faceEnrolled ? (LANG === 'ar' ? 'وشك متسجل (اختياري — مش شرط لأي حاجة).' : 'Enrolled (optional).') : (LANG === 'ar' ? 'لسه مسجلتش وشك. التحقق ده على مستوى المنتج (مش تحقق هوية حكومي).' : 'Not enrolled yet.')}</span>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <a class="btn btn-teal btn-sm" href="#/face">${icon('camera')} ${faceEnrolled ? (LANG === 'ar' ? 'حدّث صورة الوش' : 'Update face') : (LANG === 'ar' ? 'سجّل وشك' : 'Register face')}</a>
               <a class="btn btn-ghost btn-sm" href="#/face?mode=test">${LANG === 'ar' ? 'جرّب الكاميرا' : 'Test camera'}</a>
@@ -698,7 +697,7 @@ views.scan = {
         toast(t('handover_done'));
         location.hash = `#/thread/${id}`;
       } catch (e) {
-        msg.textContent = e.status === 403 ? (LANG === 'ar' ? 'الكود غلط أو الوش مش مطابق.' : 'Wrong code or face mismatch.') : (e.message || t('error_generic'));
+        msg.textContent = e.status === 403 ? (LANG === 'ar' ? 'كود التسليم غلط — اتأكد منه وجرّب تاني.' : 'Wrong handover code.') : (e.message || t('error_generic'));
       }
     };
     const tryPayload = (raw) => {
@@ -857,7 +856,7 @@ views.admin = {
         <div class="admin-row">
           <div style="flex:1;min-width:160px">
             <b dir="ltr">${esc(t2.id)}</b>
-            <div class="hint">${t2.msgs} ${LANG === 'ar' ? 'رسالة' : 'messages'} · ${t2.status} · ${t2.verified ? (LANG === 'ar' ? 'متحقق' : 'verified') : (LANG === 'ar' ? 'مش متحقق' : 'not verified')}</div>
+            <div class="hint">${t2.msgs} ${LANG === 'ar' ? 'رسالة' : 'messages'} · ${t2.status}</div>
             <div class="hint">${esc((t2.last_body || '').slice(0, 80))}</div>
           </div>
           <div class="admin-actions">
