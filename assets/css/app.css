@@ -354,3 +354,8 @@ label.fl{display:block;font-size:13.5px;font-weight:700;color:var(--ink-soft);ma
   .match-head{gap:10px}
   .score-ring{width:92px;height:92px}
 }
+
+[hidden]{display:none!important}
+
+.nav:not(.solid) .nav-msg{color:#f4ecdd;border-color:rgba(255,255,255,.28)}
+.nav:not(.solid) .nav-msg:hover{background:rgba(255,255,255,.14)}

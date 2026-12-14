@@ -1,152 +1,204 @@
-/* ============ DAWWER — messages, my reports, profile, handover ============ */
+/* ============ DAWWER — auth, messages, my reports, notifications, handover, admin ============ */
 
-const REPLIES = {
-  ar: [
-    'تمام، أنا موجود النهارده بعد 6 لو تحب.',
-    'خلاص، نتقابل في نفس المكان اللي لقيتها فيه؟',
-    'ابعتلي وقت يناسبك وأنا أظبط.',
-    'أنا هجيب الغرض معايا، وإحنا نمسح الكود وخلصنا.',
-    'شكرًا لتواصلك، شكل الغرض فعلًا بتاعك.'
-  ],
-  en: [
-    'Sure, I am free today after 6 if that works.',
-    'Let us meet where I found it, same spot?',
-    'Send me a time that suits you and I will be there.',
-    'I will bring it along, we scan the code and done.',
-    'Thanks for reaching out, it really sounds like yours.'
-  ]
-};
+/* ---------------- auth ---------------- */
+function authForm(mode){
+  const next = state.route.query.next || '#/';
+  return `<section class="section" style="padding-top:calc(var(--nav-h) + 40px)">
+    <div class="wrap" style="max-width:560px">
+      <span class="eyebrow">${mode === 'login' ? t('auth_title') : t('nav_register')}</span>
+      <h1 class="h1" style="font-size:clamp(28px,4vw,40px)">${mode === 'login' ? t('auth_title') : t('auth_register_title')}</h1>
+      <p class="lead" style="margin-top:10px">${t('auth_lead')}</p>
+      <form class="form-card" id="authForm" style="margin-top:22px;display:grid;gap:14px">
+        <div>
+          <label class="fl" for="aHandle">${t('auth_handle')}</label>
+          <input class="input" id="aHandle" autocomplete="username" required minlength="3" maxlength="24" dir="ltr" />
+          <p class="hint">${t('auth_handle_hint')}</p>
+        </div>
+        ${mode === 'register' ? `<div><label class="fl" for="aName">${t('auth_name')}</label><input class="input" id="aName" required minlength="2" maxlength="40" /></div>` : ''}
+        <div>
+          <label class="fl" for="aPass">${t('auth_password')}</label>
+          <input class="input" id="aPass" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" required minlength="8" />
+          <p class="hint">${t('auth_password_hint')}</p>
+        </div>
+        ${mode === 'register' ? `<div><label class="fl" for="aArea">${t('q_area')}</label><select class="select" id="aArea">${AREAS.map(a => `<option value="${a.id}">${a[LANG]}</option>`).join('')}</select></div>` : ''}
+        <button class="btn btn-primary" type="submit">${mode === 'login' ? t('auth_login_btn') : t('auth_register_btn')}</button>
+        <p class="hint" id="authMsg"></p>
+        <p class="hint">${mode === 'login'
+          ? `<a href="#/register?next=${encodeURIComponent(next)}" style="font-weight:700;color:var(--teal)">${t('auth_new')}</a>`
+          : `<a href="#/login?next=${encodeURIComponent(next)}" style="font-weight:700;color:var(--teal)">${t('auth_have')}</a>`}</p>
+      </form>
+    </div>
+  </section>`;
+}
 
-/* ================= MESSAGES LIST ================= */
+function bindAuth(mode){
+  const form = $('#authForm');
+  if (!form) return;
+  const next = state.route.query.next || '#/';
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const msg = $('#authMsg');
+    const btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      const body = {handle: $('#aHandle').value.trim().toLowerCase(), password: $('#aPass').value};
+      if (mode === 'register') {
+        body.display_name = $('#aName').value.trim();
+        body.area = $('#aArea').value;
+      }
+      const res = await API.post(mode === 'login' ? '/auth/login' : '/auth/register', body);
+      Store.user = res.user;
+      await refreshSession();
+      startPolling();
+      if (res.first_admin) toast(t('auth_first_admin'));
+      location.hash = next || '#/';
+      render();
+    } catch (err) {
+      btn.disabled = false;
+      msg.innerHTML = `<span style="color:var(--rust);font-weight:700">${err.status === 409 ? t('auth_taken') : err.status === 401 ? t('auth_wrong') : esc(err.message)}</span>`;
+    }
+  });
+}
+
+views.login = {title: 'دخول | دَوَّر', render(){ return authForm('login'); }, after(){ bindAuth('login'); }};
+views.register = {title: 'حساب جديد | دَوَّر', render(){ return authForm('register'); }, after(){ bindAuth('register'); }};
+
+/* ---------------- messages ---------------- */
 views.messages = {
   title: 'الرسائل | دَوَّر',
-  render(){
-    const threads = [...state.threads].sort((a, b) => (b.lastMessageAt || '').localeCompare(a.lastMessageAt || ''));
-    return `
-    <section class="section" style="padding-top:calc(var(--nav-h) + 34px)">
+  async render(){
+    if (!Store.user) return `<section class="section" style="padding-top:calc(var(--nav-h) + 50px)"><div class="wrap" style="max-width:620px"><div class="form-card" style="text-align:center"><h2 class="h2" style="font-size:24px">${t('auth_need')}</h2><div style="margin-top:18px"><a class="btn btn-primary" href="#/login?next=${encodeURIComponent('#/messages')}">${t('nav_login')}</a></div></div></div></section>`;
+    let threads = [];
+    try { threads = (await API.get('/threads')).threads; } catch (e) {}
+    return `<section class="section" style="padding-top:calc(var(--nav-h) + 34px)">
       <div class="wrap" style="max-width:880px">
-        <span class="eyebrow">${LANG === 'ar' ? 'محادثات آمنة' : 'Safe chats'}</span>
+        <span class="eyebrow">${LANG === 'ar' ? 'محادثات' : 'Chats'}</span>
         <h1 class="h1" style="font-size:clamp(28px,4vw,44px)">${t('msgs_title')}</h1>
         <p class="lead" style="margin-top:10px">${t('msgs_lead')}</p>
         <div class="grid" style="margin-top:26px;gap:12px">
-          ${threads.length ? threads.map(th => {
-            const other = state.reports.find(r => r.id === th.otherId);
-            const last = (state.lastMsg || {})[th.id] || null;
-            return `<a class="row-card" href="#/thread/${th.id}">
-              <img src="${other ? photoOf(other) : './assets/img/item-wallet.jpg'}" alt="" />
+          ${threads.length ? threads.map(th => `
+            <a class="row-card" href="#/thread/${th.id}">
+              <img src="${th.report.photo || './assets/img/item-other.jpg'}" alt="" />
               <div class="body">
-                <span class="title">${esc(th.otherAlias || (other ? other.ownerName : '—'))} · ${esc(other ? catName(other.category) : '')}</span>
-                <span class="sub">${last ? esc(last.text) : (LANG === 'ar' ? 'محادثة جديدة' : 'New chat')}</span>
+                <span class="title">${esc(th.other.name)} · ${catName(th.report.category)}</span>
+                <span class="sub">${esc(th.last_message || '')}</span>
               </div>
               <div style="display:grid;gap:6px;justify-items:end">
-                <span class="pill pill-gold">${th.score}%</span>
+                <span class="pill ${th.status === 'delivered' ? 'pill-found' : 'pill-gold'}">${th.status === 'delivered' ? t('status_closed') : th.score + '%'}</span>
                 ${th.unread ? `<span class="pill pill-lost">${th.unread}</span>` : ''}
               </div>
-            </a>`;
-          }).join('') : emptyState('chat', t('no_msgs'), `<a class="btn btn-teal btn-sm" href="#/matches">${t('matches_title')}</a>`)}
+            </a>`).join('') : emptyState('chat', t('empty_threads'), `<a class="btn btn-teal btn-sm" href="#/matches">${t('matches_title')}</a>`)}
         </div>
       </div>
     </section>`;
-  },
+  }
 };
 
-/* ================= THREAD ================= */
+/* ---------------- thread ---------------- */
 views.thread = {
   title: 'محادثة | دَوَّر',
-  render(){
-    const th = state.threads.find(x => x.id === state.route.params[0]);
-    if(!th) return `<section class="section" style="padding-top:calc(var(--nav-h) + 60px)"><div class="wrap">${emptyState('chat', t('no_msgs'))}</div></section>`;
-    const other = state.reports.find(r => r.id === th.otherId);
-    const mine = state.reports.find(r => r.id === th.reportId);
-    return `
-    <section class="section" style="padding-top:calc(var(--nav-h) + 24px)">
+  async render(){
+    if (!Store.user) return `<section class="section" style="padding-top:calc(var(--nav-h) + 50px)"><div class="wrap" style="max-width:620px"><div class="form-card" style="text-align:center"><h2 class="h2" style="font-size:24px">${t('auth_need')}</h2><div style="margin-top:18px"><a class="btn btn-primary" href="#/login?next=${encodeURIComponent(location.hash)}">${t('nav_login')}</a></div></div></div></section>`;
+    const id = state.route.params[0];
+    let data;
+    try { data = await API.get('/threads/' + encodeURIComponent(id)); }
+    catch (e) { return `<section class="section" style="padding-top:calc(var(--nav-h) + 60px)"><div class="wrap">${emptyState('chat', t('no_msgs'))}</div></section>`; }
+    const th = data.thread;
+    const closed = th.status === 'delivered';
+    const rated = (data.ratings || []).some(r => r.rater_id === Store.user.id);
+    return `<section class="section" style="padding-top:calc(var(--nav-h) + 24px)">
       <div class="wrap" style="max-width:860px">
         <a href="#/messages" class="btn btn-ghost btn-sm" style="margin-bottom:14px">${icon('arrow')} ${t('msgs_title')}</a>
         <div class="thread">
           <div class="thread-head">
-            <span class="avatar">${(th.otherAlias || 'D').slice(0, 1)}</span>
+            <span class="avatar">${esc((data.other.display_name || 'D').slice(0, 1))}</span>
             <div style="flex:1">
-              <b style="font-size:15px">${esc(th.otherAlias || (other ? other.ownerName : ''))}</b>
-              <div class="hint">${esc(other ? (LANG === 'ar' ? other.title : (other.titleEn || other.title)) : '')}</div>
+              <b style="font-size:15px">${esc(data.other.display_name)}</b>
+              <div class="hint">${esc(data.other_report ? data.other_report.title : '')}${data.other.rating ? ` · ★ ${data.other.rating}` : ''}</div>
             </div>
             <span class="pill pill-gold">${th.score}% ${t('score')}</span>
-            <span class="pill pill-neutral" title="${t('demo_chat')}">${t('demo_chat')}</span>
+            <span class="pill ${closed ? 'pill-found' : 'pill-neutral'}">${closed ? t('status_closed') : t('status_open')}</span>
           </div>
-          <div class="msgs" id="msgs"></div>
+          <div class="msgs" id="msgs">
+            ${data.messages.map(m => {
+              const cls = m.kind === 'system' ? 'sys' : (m.user_id === Store.user.id ? 'me' : 'them');
+              const time = new Date(m.created_at).toLocaleTimeString(LANG === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', {hour: '2-digit', minute: '2-digit'});
+              return `<div class="msg ${cls}">${esc(m.body)}${cls === 'sys' ? '' : `<span class="t">${time}</span>`}</div>`;
+            }).join('')}
+          </div>
+          ${closed ? `<div style="padding:14px 18px;border-top:1px solid var(--line);background:#fffdf7" class="hint">${t('closed_chat')}</div>` : `
           <div class="quick">
             <button type="button" data-q="${LANG === 'ar' ? 'أنا صاحب الغرض، ممكن نتقابل إمتى؟' : 'I am the owner, when can we meet?'}">${LANG === 'ar' ? 'أنا صاحب الغرض' : 'I am the owner'}</button>
             <button type="button" data-q="${LANG === 'ar' ? 'ممكن نتقابل في مكان عام؟' : 'Can we meet in a public place?'}">${LANG === 'ar' ? 'مكان عام' : 'Public place'}</button>
-            <button type="button" data-q="${LANG === 'ar' ? 'شكرًا جدًا، جزاك الله خير.' : 'Thank you so much.'}">${LANG === 'ar' ? 'شكرًا' : 'Thanks'}</button>
           </div>
           <div class="composer">
-            <input id="msgInput" placeholder="${t('msg_ph')}" maxlength="500" />
+            <input id="msgInput" placeholder="${t('chat_placeholder')}" maxlength="1000" />
             <button class="btn btn-primary" id="sendBtn">${icon('arrowLeft')} ${t('send')}</button>
-          </div>
+          </div>`}
         </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
-          <a class="btn btn-teal" href="#/handover/${th.id}">${icon('qr')} ${t('qr_handover')}</a>
-          <a class="btn btn-ghost" href="#/item/${mine ? mine.id : ''}">${t('for_report')} ${esc(mine ? mine.title : '')}</a>
+          ${!closed ? `<a class="btn btn-teal" href="#/handover/${th.id}">${icon('qr')} ${t('qr_handover')}</a>` : ''}
+          ${data.my_report ? `<a class="btn btn-ghost" href="#/item/${data.my_report.id}">${t('for_report')} ${esc(data.my_report.title)}</a>` : ''}
         </div>
-        <p class="hint" style="margin-top:12px">${t('demo_banner')}</p>
+        ${closed && !rated ? `
+        <div class="form-card" style="margin-top:18px">
+          <h3 class="h3">${t('rate_title')}</h3>
+          <p class="hint">${t('rate_lead')}</p>
+          <div style="display:flex;gap:8px;margin:14px 0" id="stars">
+            ${[1,2,3,4,5].map(n => `<button type="button" class="chip" data-star="${n}">${n} ★</button>`).join('')}
+          </div>
+          <input class="input" id="rateComment" placeholder="${t('rate_comment')}" maxlength="300" />
+          <button class="btn btn-primary" id="rateBtn" style="margin-top:12px">${t('rate_btn')}</button>
+        </div>` : ''}
       </div>
     </section>`;
   },
   after(){
-    const th = state.threads.find(x => x.id === state.route.params[0]);
-    if(!th) return;
+    const id = state.route.params[0];
     const box = $('#msgs');
-    const paint = async () => {
-      const msgs = await DB.msgsByThread(th.id);
-      box.innerHTML = msgs.map(m => {
-        const cls = m.from === 'sys' ? 'sys' : (m.from === 'me' ? 'me' : 'them');
-        const time = new Date(m.at).toLocaleTimeString(LANG === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', {hour: '2-digit', minute: '2-digit'});
-        return `<div class="msg ${cls}">${esc(m.text)}${cls === 'sys' ? '' : `<span class="t">${time}</span>`}</div>`;
-      }).join('');
-      box.scrollTop = box.scrollHeight;
-    };
-    paint();
-
-    if(th.unread){
-      th.unread = 0;
-      DB.put('threads', th).then(() => { state.threads = state.threads.map(x => x.id === th.id ? th : x); updateBadges(); });
+    if (box) box.scrollTop = box.scrollHeight;
+    const input = $('#msgInput');
+    if (input) {
+      const send = async () => {
+        const text = input.value.trim();
+        if (!text) return;
+        input.value = '';
+        try {
+          const res = await API.post(`/threads/${encodeURIComponent(id)}/messages`, {body: text});
+          const time = new Date(res.message.created_at).toLocaleTimeString(LANG === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', {hour: '2-digit', minute: '2-digit'});
+          box.insertAdjacentHTML('beforeend', `<div class="msg me">${esc(res.message.body)}<span class="t">${time}</span></div>`);
+          box.scrollTop = box.scrollHeight;
+        } catch (e) { toast(e.message || t('error_generic')); }
+      };
+      $('#sendBtn').addEventListener('click', send);
+      input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+      $$('.quick button').forEach(b => b.addEventListener('click', () => { input.value = b.dataset.q; send(); }));
     }
-
-    const send = async (text) => {
-      const value = (text || '').trim();
-      if(!value) return;
-      await DB.put('messages', {id: uid('m'), threadId: th.id, from: 'me', text: value, at: nowISO()});
-      th.lastMessageAt = nowISO();
-      await DB.put('threads', th);
-      await paint();
-      $('#msgInput').value = '';
-      clearTimeout(state.replyTimer);
-      state.replyTimer = setTimeout(async () => {
-        const pool = REPLIES[LANG] || REPLIES.ar;
-        const reply = pool[Math.floor(Math.random() * pool.length)];
-        await DB.put('messages', {id: uid('m'), threadId: th.id, from: 'them', text: reply, at: nowISO()});
-        th.lastMessageAt = nowISO();
-        th.unread = (th.unread || 0) + 1;
-        await DB.put('threads', th);
-        state.threads = state.threads.map(x => x.id === th.id ? th : x);
-        if(location.hash.includes(th.id)) await paint();
-        updateBadges();
-        toast(LANG === 'ar' ? 'رسالة جديدة' : 'New message');
-      }, 1600);
-    };
-
-    $('#sendBtn').addEventListener('click', () => send($('#msgInput').value));
-    $('#msgInput').addEventListener('keydown', e => { if(e.key === 'Enter') send($('#msgInput').value); });
-    $$('.quick button').forEach(b => b.addEventListener('click', () => send(b.dataset.q)));
+    let stars = 0;
+    $$('[data-star]').forEach(b => b.addEventListener('click', () => {
+      stars = parseInt(b.dataset.star, 10);
+      $$('[data-star]').forEach(x => x.classList.toggle('active', parseInt(x.dataset.star, 10) <= stars));
+    }));
+    const rateBtn = $('#rateBtn');
+    if (rateBtn) rateBtn.addEventListener('click', async () => {
+      if (!stars) return toast(t('rate_stars'));
+      try {
+        await API.post(`/threads/${encodeURIComponent(id)}/rating`, {stars, comment: $('#rateComment').value.trim()});
+        toast(t('rate_done'));
+        render();
+      } catch (e) { toast(e.message || t('error_generic')); }
+    });
   }
 };
 
-/* ================= MY REPORTS ================= */
+/* ---------------- my reports ---------------- */
 views.my = {
   title: 'بلاغاتي | دَوَّر',
-  render(){
-    const mine = myReports();
-    return `
-    <section class="section" style="padding-top:calc(var(--nav-h) + 34px)">
+  async render(){
+    if (!Store.user) return `<section class="section" style="padding-top:calc(var(--nav-h) + 50px)"><div class="wrap" style="max-width:620px"><div class="form-card" style="text-align:center"><h2 class="h2" style="font-size:24px">${t('auth_need')}</h2><div style="margin-top:18px"><a class="btn btn-primary" href="#/login?next=${encodeURIComponent('#/my')}">${t('nav_login')}</a></div></div></div></section>`;
+    let reports = [];
+    try { reports = (await API.get('/me/reports')).reports; } catch (e) {}
+    return `<section class="section" style="padding-top:calc(var(--nav-h) + 34px)">
       <div class="wrap" style="max-width:900px">
         <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap">
           <div>
@@ -157,237 +209,177 @@ views.my = {
           <a class="btn btn-primary" href="#/report">${icon('plus')} ${t('cta_btn')}</a>
         </div>
         <div class="grid" style="margin-top:26px;gap:12px">
-          ${mine.length ? mine.map(r => {
-            const matches = Match.find(r, state.reports, {limit: 99});
-            const th = state.threads.find(x => x.reportId === r.id || x.otherId === r.id);
-            return `<div class="card" style="padding:14px;display:grid;gap:12px">
-              <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
-                <img src="${photoOf(r)}" alt="" style="width:76px;height:76px;border-radius:12px;object-fit:cover" />
-                <div style="flex:1;min-width:180px">
-                  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px">
-                    <span class="pill ${r.kind === 'lost' ? 'pill-lost' : 'pill-found'}">${r.kind === 'lost' ? t('filter_lost') : t('filter_found')}</span>
-                    ${statusPill(r)}
-                    <span class="pill pill-neutral">${r.code || ''}</span>
-                  </div>
-                  <b style="font-size:15.5px">${esc(r.title)}</b>
-                  <div class="hint">${esc(areaName(r.area))} · ${fmtDate(r.date)} · ${matches.length} ${LANG === 'ar' ? 'مطابقة' : 'matches'}</div>
+          ${reports.length ? reports.map(r => `
+            <div class="card" style="padding:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+              <img src="${photoOf(r)}" alt="" style="width:76px;height:76px;border-radius:12px;object-fit:cover" />
+              <div style="flex:1;min-width:180px">
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px">
+                  <span class="pill ${r.kind === 'lost' ? 'pill-lost' : 'pill-found'}">${r.kind === 'lost' ? t('filter_lost') : t('filter_found')}</span>
+                  ${statusPill(r)}
+                  <span class="pill pill-neutral">${esc(r.code || '')}</span>
                 </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap">
-                  <a class="btn btn-ghost btn-sm" href="#/item/${r.id}">${t('view')}</a>
-                  ${th ? `<a class="btn btn-teal btn-sm" href="#/thread/${th.id}">${icon('chat')} ${t('nav_messages')}</a>` : ''}
-                  ${th ? `<a class="btn btn-ghost btn-sm" href="#/handover/${th.id}">${icon('qr')} ${t('qr_handover')}</a>` : ''}
-                  <button class="btn btn-ghost btn-sm" data-close="${r.id}">${t('close_report')}</button>
-                  <button class="btn btn-ghost btn-sm" data-del="${r.id}" aria-label="${t('delete_report')}">${icon('trash')}</button>
-                </div>
+                <b style="font-size:15.5px">${esc(r.title)}</b>
+                <div class="hint">${esc(areaName(r.area))} · ${fmtDate(r.event_date)} · ${r.matches} ${LANG === 'ar' ? 'مطابقة' : 'matches'}</div>
               </div>
-            </div>`;
-          }).join('') : emptyState('docs', LANG === 'ar' ? 'لسه مسجلتش أي بلاغ.' : 'You have not filed a report yet.', `<a class="btn btn-teal btn-sm" href="#/report">${t('cta_btn')}</a>`)}
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <a class="btn btn-ghost btn-sm" href="#/item/${r.id}">${t('view')}</a>
+                ${r.thread_id ? `<a class="btn btn-teal btn-sm" href="#/thread/${r.thread_id}">${icon('chat')} ${t('nav_messages')}</a>` : ''}
+                ${r.status !== 'closed' ? `<button class="btn btn-ghost btn-sm" data-close="${r.id}">${t('close_report')}</button>` : ''}
+                <button class="btn btn-ghost btn-sm" data-del="${r.id}" aria-label="${t('delete_report')}">${icon('trash')}</button>
+              </div>
+            </div>`).join('') : emptyState('docs', t('empty_mine'), `<a class="btn btn-teal btn-sm" href="#/report">${t('cta_btn')}</a>`)}
         </div>
       </div>
     </section>`;
   },
   after(){
     $$('[data-close]').forEach(btn => btn.addEventListener('click', async () => {
-      const r = state.reports.find(x => x.id === btn.dataset.close);
-      if(!r) return;
-      r.status = 'closed';
-      await DB.put('reports', r);
-      toast(LANG === 'ar' ? 'اتقفل البلاغ' : 'Report closed');
-      await refresh();
+      try { await API.patch('/reports/' + btn.dataset.close, {status: 'closed'}); toast(t('status_closed')); render(); }
+      catch (e) { toast(e.message || t('error_generic')); }
     }));
     $$('[data-del]').forEach(btn => btn.addEventListener('click', async () => {
-      const id = btn.dataset.del;
-      await DB.del('reports', id);
-      const ths = state.threads.filter(x => x.reportId === id || x.otherId === id);
-      for(const th of ths){
-        const msgs = await DB.msgsByThread(th.id);
-        for(const m of msgs) await DB.del('messages', m.id);
-        await DB.del('threads', th.id);
-      }
-      toast(LANG === 'ar' ? 'اتحذف البلاغ' : 'Report deleted');
-      await refresh();
+      if (!confirm(LANG === 'ar' ? 'هتحذف البلاغ نهائيًا. متأكد؟' : 'Delete this report for good?')) return;
+      try { await API.del('/reports/' + btn.dataset.del); toast(t('delete_report')); render(); }
+      catch (e) { toast(e.message || t('error_generic')); }
     }));
   }
 };
 
-/* ================= PROFILE ================= */
-views.profile = {
-  title: 'حسابي | دَوَّر',
-  render(){
-    const p = state.profile;
-    return `
-    <section class="section" style="padding-top:calc(var(--nav-h) + 34px)">
-      <div class="wrap" style="max-width:720px">
-        <span class="eyebrow">${LANG === 'ar' ? 'حسابك' : 'Your account'}</span>
-        <h1 class="h1" style="font-size:clamp(28px,4vw,44px)">${t('profile_title')}</h1>
-        <div class="form-card" style="margin-top:24px;display:grid;gap:16px">
-          <div>
-            <label class="fl" for="pName">${t('p_name')}</label>
-            <input class="input" id="pName" value="${esc(p.name || '')}" placeholder="${LANG === 'ar' ? 'اسمك' : 'Your name'}" maxlength="60" />
-          </div>
-          <div>
-            <label class="fl" for="pAlias">${t('p_alias')}</label>
-            <input class="input" id="pAlias" value="${esc(p.alias || '')}" placeholder="${LANG === 'ar' ? 'مثال: صاحب المحفظة' : 'e.g. Wallet owner'}" maxlength="40" />
-            <p class="hint">${LANG === 'ar' ? 'ده اللي بيظهر للناس في المحادثات بدل رقمك.' : 'This is what people see in chats instead of your number.'}</p>
-          </div>
-          <div>
-            <label class="fl" for="pArea">${t('p_area')}</label>
-            <select class="select" id="pArea">${AREAS.map(a => `<option value="${a.id}" ${p.area === a.id ? 'selected' : ''}>${a[LANG]}</option>`).join('')}</select>
-          </div>
-          <div>
-            <label class="fl">${t('p_notify')}</label>
-            <button class="btn btn-ghost btn-sm" id="notifyBtn">${icon('bell')} ${p.notify ? t('notify_on') : t('notify_off')}</button>
-          </div>
-          <button class="btn btn-primary" id="saveProfile">${icon('check')} ${t('p_saved')}</button>
-          <hr style="border:0;border-top:1px solid var(--line);margin:6px 0" />
-          <div style="display:flex;gap:10px;flex-wrap:wrap">
-            <button class="btn btn-ghost btn-sm" id="exportBtn">${icon('upload')} ${t('p_export')}</button>
-            <label class="btn btn-ghost btn-sm" for="importFile" style="cursor:pointer">${icon('download')} ${t('p_import')}</label>
-            <input id="importFile" type="file" accept="application/json" style="display:none" />
-            <button class="btn btn-ghost btn-sm" id="resetBtn" style="color:var(--rust)">${icon('trash')} ${t('p_reset')}</button>
-          </div>
-          <p class="hint">${t('demo_banner')}</p>
+/* ---------------- notifications ---------------- */
+views.notifications = {
+  title: 'الإشعارات | دَوَّر',
+  async render(){
+    if (!Store.user) return `<section class="section" style="padding-top:calc(var(--nav-h) + 50px)"><div class="wrap" style="max-width:620px"><div class="form-card" style="text-align:center"><h2 class="h2" style="font-size:24px">${t('auth_need')}</h2><div style="margin-top:18px"><a class="btn btn-primary" href="#/login?next=${encodeURIComponent('#/notifications')}">${t('nav_login')}</a></div></div></div></section>`;
+    let items = [];
+    try { items = (await API.get('/notifications')).notifications; } catch (e) {}
+    return `<section class="section" style="padding-top:calc(var(--nav-h) + 34px)">
+      <div class="wrap" style="max-width:760px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap">
+          <h1 class="h1" style="font-size:clamp(26px,3.6vw,38px)">${t('notif_title')}</h1>
+          <button class="btn btn-ghost btn-sm" id="readAll">${t('notif_read_all')}</button>
+        </div>
+        <div class="grid" style="margin-top:22px;gap:10px">
+          ${items.length ? items.map(n => `
+            <a class="row-card" href="${n.link || '#/'}">
+              <span class="avatar" style="background:${n.read ? '#8d8272' : '#12433f'}">${icon('bell')}</span>
+              <div class="body"><span class="title">${esc(n.title)}</span><span class="sub">${esc(n.body || '')} · ${timeAgo(n.created_at)}</span></div>
+              ${n.read ? '' : '<span class="pill pill-gold">new</span>'}
+            </a>`).join('') : emptyState('bell', t('empty_notifications'))}
         </div>
       </div>
     </section>`;
   },
   after(){
-    $('#saveProfile').addEventListener('click', async () => {
-      state.profile.name = $('#pName').value.trim();
-      state.profile.alias = $('#pAlias').value.trim() || (LANG === 'ar' ? 'مستخدم دَوَّر' : 'Dawwer user');
-      state.profile.area = $('#pArea').value;
-      await DB.kvSet('profile', state.profile);
-      toast(t('saved_ok'));
-    });
-    $('#notifyBtn').addEventListener('click', async () => {
-      if(!('Notification' in window)){ toast(LANG === 'ar' ? 'المتصفح مش بيدعم الإشعارات' : 'Notifications are unsupported'); return; }
-      if(Notification.permission !== 'granted'){
-        const res = await Notification.requestPermission();
-        state.profile.notify = res === 'granted';
-      } else {
-        state.profile.notify = !state.profile.notify;
-      }
-      await DB.kvSet('profile', state.profile);
-      $('#notifyBtn').innerHTML = `${icon('bell')} ${state.profile.notify ? t('notify_on') : t('notify_off')}`;
-      if(state.profile.notify) new Notification('دَوَّر', {body: LANG === 'ar' ? 'الإشعارات اتفعلت' : 'Notifications enabled'});
-    });
-    $('#exportBtn').addEventListener('click', async () => {
-      const data = {reports: await DB.all('reports'), threads: await DB.all('threads'), profile: state.profile, exportedAt: nowISO()};
-      const blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'});
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'dawwer-backup.json';
-      a.click();
-      URL.revokeObjectURL(a.href);
-      toast(t('export_ok'));
-    });
-    $('#importFile').addEventListener('change', async (e) => {
-      const file = e.target.files[0];
-      if(!file) return;
-      try {
-        const data = JSON.parse(await file.text());
-        for(const r of data.reports || []) await DB.put('reports', r);
-        for(const th of data.threads || []) await DB.put('threads', th);
-        if(data.profile){ state.profile = data.profile; await DB.kvSet('profile', state.profile); }
-        await refresh();
-        toast(LANG === 'ar' ? 'تم استيراد النسخة' : 'Backup imported');
-      } catch(err){ toast(LANG === 'ar' ? 'الملف مش صالح' : 'Invalid file'); }
-    });
-    $('#resetBtn').addEventListener('click', async () => {
-      if(!confirm(LANG === 'ar' ? 'هتمسح كل البلاغات والمحادثات من جهازك. متأكد؟' : 'This erases every report and chat on your device. Sure?')) return;
-      for(const store of ['reports', 'threads', 'messages']) await DB.clear(store);
-      await DB.kvSet('seeded', false);
-      await SEED.seedIfEmpty();
-      await refresh();
-      toast(t('reset_ok'));
+    const btn = $('#readAll');
+    if (btn) btn.addEventListener('click', async () => {
+      await API.post('/notifications/read', {});
+      await refreshSession();
+      render();
     });
   }
 };
 
-/* ================= HANDOVER (QR) ================= */
+/* ---------------- profile ---------------- */
+views.profile = {
+  title: 'حسابي | دَوَّر',
+  async render(){
+    if (!Store.user) {
+      return `<section class="section" style="padding-top:calc(var(--nav-h) + 50px)"><div class="wrap" style="max-width:620px"><div class="form-card" style="text-align:center"><h2 class="h2" style="font-size:24px">${t('auth_need')}</h2><div style="display:flex;gap:10px;justify-content:center;margin-top:18px"><a class="btn btn-primary" href="#/login?next=${encodeURIComponent('#/profile')}">${t('nav_login')}</a><a class="btn btn-ghost" href="#/register?next=${encodeURIComponent('#/profile')}">${t('nav_register')}</a></div></div></div></section>`;
+    }
+    const u = Store.user;
+    return `<section class="section" style="padding-top:calc(var(--nav-h) + 34px)">
+      <div class="wrap" style="max-width:720px">
+        <span class="eyebrow">${LANG === 'ar' ? 'حسابك' : 'Your account'}</span>
+        <h1 class="h1" style="font-size:clamp(28px,4vw,44px)">${t('profile_title')}</h1>
+        <div class="form-card" style="margin-top:24px;display:grid;gap:14px">
+          <div><label class="fl">${t('auth_handle')}</label><input class="input" value="@${esc(u.handle)}" disabled dir="ltr" /></div>
+          <div><label class="fl">${t('auth_name')}</label><input class="input" value="${esc(u.display_name)}" disabled /></div>
+          <div><label class="fl">${t('q_area')}</label><input class="input" value="${esc(areaName(u.area))}" disabled /></div>
+          <div><label class="fl">${LANG === 'ar' ? 'التقييم' : 'Rating'}</label><input class="input" value="${u.rating ? '★ ' + u.rating + ' (' + u.rating_count + ')' : (LANG === 'ar' ? 'لسه مفيش تقييم' : 'no ratings yet')}" disabled /></div>
+          <div><label class="fl">${LANG === 'ar' ? 'الدور' : 'Role'}</label><input class="input" value="${u.role === 'admin' ? (LANG === 'ar' ? 'مدير المنصة' : 'admin') : (LANG === 'ar' ? 'مستخدم' : 'member')}" disabled /></div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <a class="btn btn-ghost btn-sm" href="#/notifications">${icon('bell')} ${t('nav_alerts')}</a>
+            ${u.role === 'admin' ? `<a class="btn btn-ghost btn-sm" href="#/admin">${icon('shield')} ${t('nav_admin')}</a>` : ''}
+            <button class="btn btn-ghost btn-sm" id="profileLogout" style="color:var(--rust)">${t('nav_logout')}</button>
+          </div>
+        </div>
+      </div>
+    </section>`;
+  },
+  after(){
+    const btn = $('#profileLogout');
+    if (btn) btn.addEventListener('click', async () => {
+      await API.post('/auth/logout');
+      Store.user = null; Store.unread = 0;
+      paintSession();
+      toast(t('auth_logout_done'));
+      location.hash = '#/';
+      render();
+    });
+  }
+};
+
+/* ---------------- handover + scan ---------------- */
 views.handover = {
   title: 'تأكيد التسليم | دَوَّر',
-  render(){
-    const th = state.threads.find(x => x.id === state.route.params[0]);
-    if(!th) return `<section class="section" style="padding-top:calc(var(--nav-h) + 60px)"><div class="wrap">${emptyState('qr', t('no_msgs'))}</div></section>`;
-    const other = state.reports.find(r => r.id === th.otherId);
-    return `
-    <section class="section" style="padding-top:calc(var(--nav-h) + 30px)">
+  async render(){
+    if (!Store.user) return `<section class="section" style="padding-top:calc(var(--nav-h) + 50px)"><div class="wrap" style="max-width:620px"><div class="form-card" style="text-align:center"><h2 class="h2" style="font-size:24px">${t('auth_need')}</h2><div style="margin-top:18px"><a class="btn btn-primary" href="#/login?next=${encodeURIComponent(location.hash)}">${t('nav_login')}</a></div></div></div></section>`;
+    const id = state.route.params[0];
+    let data;
+    try { data = await API.get('/threads/' + encodeURIComponent(id)); }
+    catch (e) { return `<section class="section" style="padding-top:calc(var(--nav-h) + 60px)"><div class="wrap">${emptyState('qr', t('no_msgs'))}</div></section>`; }
+    const th = data.thread;
+    return `<section class="section" style="padding-top:calc(var(--nav-h) + 30px)">
       <div class="wrap" style="max-width:640px">
         <a href="#/thread/${th.id}" class="btn btn-ghost btn-sm" style="margin-bottom:14px">${icon('arrow')} ${t('msgs_title')}</a>
         <span class="eyebrow">${LANG === 'ar' ? 'التسليم' : 'Handover'}</span>
         <h1 class="h1" style="font-size:clamp(26px,3.6vw,40px)">${t('handover_title')}</h1>
         <p class="lead" style="margin-top:10px">${t('handover_lead')}</p>
-        <div class="qr-card" style="margin-top:22px">
-          <div id="qrHost"></div>
-          <div class="hint">${t('handover_code')}</div>
-          <div class="qr-code">${th.handoverCode}</div>
-          <div class="hint">${esc(other ? (LANG === 'ar' ? other.title : (other.titleEn || other.title)) : '')}</div>
+        <div class="qr-card" style="margin-top:22px" id="qrCard">
+          <p class="hint">${th.handover_code ? t('handover_wait') : t('handover_start')}</p>
+          <button class="btn btn-primary" id="genBtn">${icon('qr')} ${th.handover_code ? t('handover_scan') : t('handover_start')}</button>
         </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px">
-          <a class="btn btn-primary" href="#/scan/${th.id}">${icon('camera')} ${t('handover_scan')}</a>
-          <button class="btn btn-teal" id="confirmBtn">${icon('check')} ${t('handover_confirm')}</button>
+          <a class="btn btn-teal" href="#/scan/${th.id}">${icon('camera')} ${t('handover_confirm')}</a>
         </div>
         <p class="hint" style="margin-top:12px">${t('camera_note')}</p>
       </div>
     </section>`;
   },
   after(){
-    const th = state.threads.find(x => x.id === state.route.params[0]);
-    if(!th) return;
-    const payload = `DAWWER|${th.id}|${th.handoverCode}`;
-    try {
-      const qr = qrcode(0, 'M');
-      qr.addData(payload);
-      qr.make();
-      $('#qrHost').innerHTML = qr.createSvgTag({cellSize: 6, margin: 2, scalable: true});
-    } catch(e){
-      $('#qrHost').innerHTML = `<p class="hint">QR unavailable</p>`;
-    }
-    $('#confirmBtn').addEventListener('click', async () => {
-      await completeHandover(th, true);
+    const id = state.route.params[0];
+    const gen = $('#genBtn');
+    if (!gen) return;
+    gen.addEventListener('click', async () => {
+      try {
+        const res = await API.post(`/threads/${encodeURIComponent(id)}/handover`, {});
+        const payload = `DAWWER|${id}|${res.code}`;
+        const qr = qrcode(0, 'M');
+        qr.addData(payload);
+        qr.make();
+        $('#qrCard').innerHTML = `
+          <div>${qr.createSvgTag({cellSize: 6, margin: 2, scalable: true})}</div>
+          <div class="hint">${t('handover_code')}</div>
+          <div class="qr-code">${res.code}</div>
+          <p class="hint">${t('handover_wait')}</p>`;
+      } catch (e) { toast(e.message || t('error_generic')); }
     });
   }
 };
 
-async function completeHandover(th, byMe){
-  const mine = state.reports.find(r => r.id === th.reportId);
-  const other = state.reports.find(r => r.id === th.otherId);
-  th.status = 'delivered';
-  await DB.put('threads', th);
-  for(const r of [mine, other]){
-    if(!r) continue;
-    r.status = 'closed';
-    await DB.put('reports', r);
-  }
-  await DB.put('messages', {id: uid('m'), threadId: th.id, from: 'sys',
-    text: LANG === 'ar' ? 'تم تأكيد التسليم بكود QR، والبلاغ اتقفل.' : 'Handover confirmed by QR. The report is closed.',
-    at: nowISO()});
-  await loadAll();
-  toast(t('handover_done'));
-  location.hash = `#/thread/${th.id}`;
-}
-
-/* ================= SCAN ================= */
 views.scan = {
   title: 'مسح كود التسليم | دَوَّر',
-  render(){
-    const th = state.threads.find(x => x.id === state.route.params[0]);
-    if(!th) return `<section class="section" style="padding-top:calc(var(--nav-h) + 60px)"><div class="wrap">${emptyState('qr', t('no_msgs'))}</div></section>`;
-    return `
-    <section class="section" style="padding-top:calc(var(--nav-h) + 30px)">
+  async render(){
+    if (!Store.user) return `<section class="section" style="padding-top:calc(var(--nav-h) + 50px)"><div class="wrap" style="max-width:620px"><div class="form-card" style="text-align:center"><h2 class="h2" style="font-size:24px">${t('auth_need')}</h2><div style="margin-top:18px"><a class="btn btn-primary" href="#/login?next=${encodeURIComponent(location.hash)}">${t('nav_login')}</a></div></div></div></section>`;
+    const id = state.route.params[0];
+    return `<section class="section" style="padding-top:calc(var(--nav-h) + 30px)">
       <div class="wrap" style="max-width:560px">
-        <a href="#/handover/${th.id}" class="btn btn-ghost btn-sm" style="margin-bottom:14px">${icon('arrow')} ${t('back_to')}</a>
+        <a href="#/handover/${id}" class="btn btn-ghost btn-sm" style="margin-bottom:14px">${icon('arrow')} ${t('back_to')}</a>
         <h1 class="h1" style="font-size:clamp(24px,3.4vw,36px)">${t('handover_scan')}</h1>
-        <div class="scan-box" style="margin-top:20px">
-          <video id="scanVideo" playsinline muted></video>
-          <div class="scan-frame"></div>
-        </div>
+        <div class="scan-box" style="margin-top:20px"><video id="scanVideo" playsinline muted></video><div class="scan-frame"></div></div>
         <p class="hint" id="scanMsg" style="margin-top:12px">${t('camera_note')}</p>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
-          <label class="btn btn-ghost btn-sm" for="qrFile" style="cursor:pointer">${icon('upload')} ${t('upload_qr')}</label>
-          <input id="qrFile" type="file" accept="image/*" style="display:none" />
-        </div>
+        <label class="btn btn-ghost btn-sm" for="qrFile" style="cursor:pointer;margin-top:12px">${icon('upload')} ${t('upload_qr')}</label>
+        <input id="qrFile" type="file" accept="image/*" style="display:none" />
         <div class="form-card" style="margin-top:18px">
           <label class="fl" for="manualCode">${t('handover_code')}</label>
           <div style="display:flex;gap:10px">
@@ -400,60 +392,50 @@ views.scan = {
     </section>`;
   },
   after(){
-    const th = state.threads.find(x => x.id === state.route.params[0]);
-    if(!th) return;
+    const id = state.route.params[0];
     const video = $('#scanVideo');
     const msg = $('#scanMsg');
     let stream = null, raf = null, stopFlag = false;
-
-    const tryPayload = async (raw) => {
-      if(!raw) return false;
-      const parts = String(raw).split('|');
-      if(parts[0] !== 'DAWWER' || parts.length < 3) return false;
-      const code = parts[2].trim().toUpperCase();
-      if(code === (th.handoverCode || '').toUpperCase()){
-        stop();
-        await completeHandover(th, false);
-        return true;
-      }
-      msg.textContent = LANG === 'ar' ? 'الكود مش بتاع المحادثة دي.' : 'That code belongs to another chat.';
-      return false;
-    };
-
-    const stop = () => {
-      stopFlag = true;
-      if(raf) cancelAnimationFrame(raf);
-      if(stream) stream.getTracks().forEach(t => t.stop());
-    };
+    const stop = () => { stopFlag = true; if (raf) cancelAnimationFrame(raf); if (stream) stream.getTracks().forEach(t => t.stop()); };
     state.scanning = {stop};
 
-    const scanLoop = () => {
-      if(stopFlag) return;
-      if(video.readyState === video.HAVE_ENOUGH_DATA){
+    const confirm = async (code) => {
+      try {
+        await API.post(`/threads/${encodeURIComponent(id)}/handover/confirm`, {code});
+        stop();
+        toast(t('handover_done'));
+        location.hash = `#/thread/${id}`;
+      } catch (e) {
+        msg.textContent = e.status === 403 ? (LANG === 'ar' ? 'الكود غلط.' : 'Wrong code.') : (e.message || t('error_generic'));
+      }
+    };
+    const tryPayload = (raw) => {
+      const parts = String(raw || '').split('|');
+      if (parts[0] !== 'DAWWER' || parts.length < 3) return false;
+      confirm(parts[2].trim());
+      return true;
+    };
+    const loop = () => {
+      if (stopFlag) return;
+      if (video.readyState === video.HAVE_ENOUGH_DATA && window.jsQR) {
         const canvas = document.createElement('canvas');
-        canvas.width = video.videoWidth;
-        canvas.height = video.videoHeight;
+        canvas.width = video.videoWidth; canvas.height = video.videoHeight;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const found = window.jsQR ? jsQR(img.data, img.width, img.height, {inversionAttempts: 'dontInvert'}) : null;
-        if(found && found.data){
-          tryPayload(found.data).then(hit => { if(!hit) raf = requestAnimationFrame(scanLoop); });
-          return;
-        }
+        const found = jsQR(img.data, img.width, img.height, {inversionAttempts: 'dontInvert'});
+        if (found && found.data) { stop(); tryPayload(found.data); return; }
       }
-      raf = requestAnimationFrame(scanLoop);
+      raf = requestAnimationFrame(loop);
     };
-
-    if(navigator.mediaDevices && navigator.mediaDevices.getUserMedia){
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
       navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment'}})
-        .then(s => { stream = s; video.srcObject = s; video.play(); scanLoop(); })
+        .then(s => { stream = s; video.srcObject = s; video.play(); loop(); })
         .catch(() => { msg.textContent = t('camera_note'); });
     }
-
-    $('#qrFile').addEventListener('change', async (e) => {
+    $('#qrFile').addEventListener('change', e => {
       const file = e.target.files[0];
-      if(!file) return;
+      if (!file) return;
       const img = new Image();
       img.onload = () => {
         const canvas = document.createElement('canvas');
@@ -462,30 +444,70 @@ views.scan = {
         ctx.drawImage(img, 0, 0);
         const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
         const found = window.jsQR ? jsQR(data.data, data.width, data.height) : null;
-        if(found && found.data) tryPayload(found.data);
-        else msg.textContent = LANG === 'ar' ? 'مقدرناش نقرا كود من الصورة.' : 'No QR code found in that image.';
+        if (found && found.data) tryPayload(found.data);
+        else msg.textContent = LANG === 'ar' ? 'مفيش كود في الصورة.' : 'No QR code in that image.';
       };
       img.src = URL.createObjectURL(file);
     });
-
-    $('#manualBtn').addEventListener('click', async () => {
-      const val = $('#manualCode').value.trim().toUpperCase();
-      if(val === (th.handoverCode || '').toUpperCase()){
-        stop();
-        await completeHandover(th, true);
-      } else {
-        $('#manualMsg').innerHTML = `<span style="color:var(--rust);font-weight:700">${LANG === 'ar' ? 'الكود غلط.' : 'Wrong code.'}</span>`;
-      }
+    $('#manualBtn').addEventListener('click', () => {
+      const code = $('#manualCode').value.trim().toUpperCase();
+      if (!code) return;
+      confirm(code);
     });
   }
 };
 
-/* ================= 404 ================= */
-views.notFound = {
-  title: 'دَوَّر',
-  render(){
-    return `<section class="section" style="padding-top:calc(var(--nav-h) + 60px)">
-      <div class="wrap">${emptyState('search', t('item_not_found'), `<a class="btn btn-teal btn-sm" href="#/">${t('go_home')}</a>`)}</div>
+/* ---------------- admin ---------------- */
+views.admin = {
+  title: 'الإدارة | دَوَّر',
+  async render(){
+    if (!Store.user || Store.user.role !== 'admin') {
+      return `<section class="section" style="padding-top:calc(var(--nav-h) + 60px)"><div class="wrap">${emptyState('shield', t('admin_need'), `<a class="btn btn-teal btn-sm" href="#/">${t('back_home')}</a>`)}</div></section>`;
+    }
+    let data;
+    try { data = await API.get('/admin/overview'); }
+    catch (e) { return `<section class="section" style="padding-top:calc(var(--nav-h) + 60px)"><div class="wrap">${emptyState('shield', t('admin_need'))}</div></section>`; }
+    const s = data.stats;
+    return `<section class="section" style="padding-top:calc(var(--nav-h) + 34px)">
+      <div class="wrap" style="max-width:1000px">
+        <span class="eyebrow">${LANG === 'ar' ? 'المراجعة' : 'Moderation'}</span>
+        <h1 class="h1" style="font-size:clamp(28px,4vw,40px)">${t('admin_title')}</h1>
+        <p class="lead" style="margin-top:10px">${t('admin_lead')}</p>
+        <div class="grid grid-3" style="margin-top:24px">
+          ${[['admin_users', s.users], ['admin_reports', s.reports], ['admin_open', s.open], ['admin_closed', s.closed], ['admin_delivered', s.delivered], ['admin_hidden', s.hidden]].map(([k, v]) => `
+            <div class="card" style="padding:18px"><div class="hint">${t(k)}</div><b style="font-size:26px;font-family:var(--font-en)">${v}</b></div>`).join('')}
+        </div>
+        <h2 class="h3" style="margin:30px 0 14px">${t('admin_recent')}</h2>
+        <div class="grid" style="gap:10px">
+          ${data.recent.length ? data.recent.map(r => `
+            <div class="card" style="padding:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+              <div style="flex:1;min-width:200px">
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px">
+                  <span class="pill ${r.kind === 'lost' ? 'pill-lost' : 'pill-found'}">${r.kind === 'lost' ? t('filter_lost') : t('filter_found')}</span>
+                  <span class="pill pill-neutral">${catName(r.category)}</span>
+                  <span class="pill pill-neutral">${r.status}</span>
+                  ${r.moderation === 'hidden' ? `<span class="pill pill-lost">${t('admin_hidden_tag')}</span>` : ''}
+                </div>
+                <a href="#/item/${r.id}" style="font-weight:800">${esc(r.title)}</a>
+                <div class="hint">@${esc(r.handle)} · ${esc(areaName(r.area))} · ${timeAgo(r.created_at)} · ${r.photos} 📷 · ${r.questions} Q</div>
+              </div>
+              <div style="display:flex;gap:8px">
+                ${r.moderation === 'hidden'
+                  ? `<button class="btn btn-ghost btn-sm" data-mod="restore" data-id="${r.id}">${t('admin_restore')}</button>`
+                  : `<button class="btn btn-ghost btn-sm" data-mod="hide" data-id="${r.id}" style="color:var(--rust)">${t('admin_hide')}</button>`}
+              </div>
+            </div>`).join('') : `<div class="card">${emptyState('docs', t('empty_reports'))}</div>`}
+        </div>
+      </div>
     </section>`;
+  },
+  after(){
+    $$('[data-mod]').forEach(btn => btn.addEventListener('click', async () => {
+      try {
+        await API.post('/admin/reports/' + btn.dataset.id, {action: btn.dataset.mod});
+        toast(t('saved_ok'));
+        render();
+      } catch (e) { toast(e.message || t('error_generic')); }
+    }));
   }
 };

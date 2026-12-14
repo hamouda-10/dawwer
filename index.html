@@ -4,11 +4,11 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>دَوَّر | منصة المفقودات والمعثورات</title>
-<meta name="description" content="دَوَّر منصة مصرية للبلاغات عن الأغراض المفقودة والمعثور عليها: بلّغ في دقيقة، شوف المطابقات الذكية على الخريطة، وتواصل بأمان من غير ما تنشر رقم موبايلك." />
+<meta name="description" content="دَوَّر منصة مصرية للبلاغات عن الأغراض المفقودة والمعثور عليها: بلّغ في دقيقة، شوف المطابقات على الخريطة، وأثبت ملكيتك وتواصل بأمان من غير ما تنشر رقم موبايلك." />
 <meta name="theme-color" content="#0f1c1a" />
 <meta property="og:type" content="website" />
 <meta property="og:title" content="دَوَّر — ضاع منك حاجة؟ دَوَّر عليها هنا" />
-<meta property="og:description" content="منصة بلاغات المفقودات والمعثورات: مطابقة ذكية، خريطة تفاعلية، رسايل آمنة، وإثبات ملكية قبل التسليم." />
+<meta property="og:description" content="منصة بلاغات المفقودات والمعثورات: مطابقة على السيرفر، خريطة تفاعلية، إثبات ملكية، وتأكيد تسليم بكود QR." />
 <meta property="og:image" content="./assets/img/og.jpg" />
 <meta property="og:locale" content="ar_EG" />
 <link rel="icon" href="./assets/img/favicon.svg" type="image/svg+xml" />
@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@300;400;500;700;800&family=Manrope:wght@400;500;600;700;800&family=Aref+Ruqaa:wght@400;700&display=swap" rel="stylesheet" />
 <link rel="stylesheet" href="./vendor/leaflet/leaflet.css" />
-<link rel="stylesheet" href="./assets/css/app.css?v=6" />
+<link rel="stylesheet" href="./assets/css/app.css?v=9" />
 </head>
 <body>
 <a class="skip" href="#main">تخطَّ إلى المحتوى</a>
@@ -35,16 +35,23 @@
     <nav class="nav-links" aria-label="التنقل">
       <a href="#/" data-nav="home" data-i18n="nav_home">الرئيسية</a>
       <a href="#/explore" data-nav="explore" data-i18n="nav_explore">استكشف</a>
+      <a href="#/matches" data-nav="matches" data-i18n="nav_matches">المطابقات</a>
       <a href="#/how" data-nav="how" data-i18n="nav_how">إزاي بيشتغل</a>
       <a href="#/about" data-nav="about" data-i18n="nav_about">عن المنصة</a>
+      <a href="#/admin" data-nav="admin" data-admin hidden>الإدارة</a>
     </nav>
     <div class="nav-actions">
       <button class="icon-btn" id="langBtn" type="button" aria-label="Switch language">EN</button>
-      <a class="btn btn-ghost nav-msg" href="#/messages" aria-label="الرسائل">
-        <svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><path d="M4 6.5h16v11H8.5L4 21V6.5Z"/></svg>
+      <a class="btn btn-ghost nav-msg" data-auth="member" href="#/notifications" aria-label="الإشعارات">
+        <svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><path d="M6.5 10a5.5 5.5 0 0 1 11 0c0 4 1.5 5.5 1.5 5.5H5S6.5 14 6.5 10Z"/><path d="M10 18.5a2 2 0 0 0 4 0"/></svg>
         <span class="dot-badge" id="msgBadge" hidden></span>
       </a>
-      <a class="btn btn-primary" href="#/report" data-i18n="nav_add">أضف بلاغ</a>
+      <a class="btn btn-ghost nav-msg" data-auth="member" href="#/messages" aria-label="الرسائل">
+        <svg viewBox="0 0 24 24" class="ic" aria-hidden="true"><path d="M4 6.5h16v11H8.5L4 21V6.5Z"/></svg>
+      </a>
+      <a class="btn btn-ghost" data-auth="guest" href="#/login" data-i18n="nav_login">دخول</a>
+      <a class="btn btn-primary" data-auth="guest" href="#/register" data-i18n="nav_register">حساب جديد</a>
+      <a class="btn btn-primary" data-auth="member" href="#/report" data-i18n="nav_add">أضف بلاغ</a>
     </div>
   </div>
 </header>
@@ -56,7 +63,7 @@
   <a href="#/explore" data-nav="explore"><svg viewBox="0 0 24 24" class="ic"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><span data-i18n="nav_explore">استكشف</span></a>
   <a href="#/report" class="tab-fab" aria-label="أضف بلاغ"><svg viewBox="0 0 24 24" class="ic"><path d="M12 5v14M5 12h14"/></svg></a>
   <a href="#/matches" data-nav="matches"><svg viewBox="0 0 24 24" class="ic"><path d="M4 7h7l2 3h7"/><path d="M4 17h7l2-3h7"/></svg><span data-i18n="nav_matches">المطابقات</span></a>
-  <a href="#/my" data-nav="my"><svg viewBox="0 0 24 24" class="ic"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9.5h8M8 14h5"/></svg><span data-i18n="nav_my">بلاغاتي</span></a>
+  <a href="#/messages" data-nav="messages"><svg viewBox="0 0 24 24" class="ic"><path d="M4 6.5h16v11H8.5L4 21V6.5Z"/></svg><span data-i18n="nav_messages">الرسائل</span></a>
 </nav>
 
 <div id="toasts" class="toasts" aria-live="polite"></div>
@@ -64,12 +71,16 @@
 <script src="./vendor/leaflet/leaflet.js"></script>
 <script src="./vendor/qrcode.js"></script>
 <script src="./vendor/jsQR.js"></script>
-<script src="./assets/js/i18n.js?v=6"></script>
-<script src="./assets/js/db.js?v=6"></script>
-<script src="./assets/js/match.js?v=6"></script>
-<script src="./assets/js/seed.js?v=6"></script>
-<script src="./assets/js/app.js?v=6"></script>
-<script src="./assets/js/app2.js?v=6"></script>
-<script src="./assets/js/app3.js?v=6"></script>
+<script src="./assets/js/i18n.js?v=9"></script>
+<script src="./assets/js/strings.js?v=9"></script>
+<script src="./assets/js/api.js?v=9"></script>
+<script src="./assets/js/app.js?v=9"></script>
+<script src="./assets/js/app2.js?v=9"></script>
+<script src="./assets/js/app3.js?v=9"></script>
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
+</script>
 </body>
 </html>
