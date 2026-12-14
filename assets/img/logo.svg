@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" role="img" aria-label="DAWWER">
+  <defs>
+    <linearGradient id="g" x1="6" y1="4" x2="42" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f3cf86"/>
+      <stop offset=".55" stop-color="#d29a34"/>
+      <stop offset="1" stop-color="#b47c1d"/>
+    </linearGradient>
+  </defs>
+  <circle cx="20.5" cy="20.5" r="12.6" fill="none" stroke="url(#g)" stroke-width="3.1"/>
+  <path d="M29.8 29.8 40 40" fill="none" stroke="url(#g)" stroke-width="3.7" stroke-linecap="round"/>
+  <path d="M20.5 12.6c3.5 0 6.4 2.8 6.4 6.3 0 4.4-6.4 9.3-6.4 9.3s-6.4-4.9-6.4-9.3c0-3.5 2.9-6.3 6.4-6.3Z" fill="url(#g)"/>
+  <circle cx="20.5" cy="18.7" r="2.35" fill="#0f1c1a"/>
+</svg>

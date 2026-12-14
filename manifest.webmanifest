@@ -1,0 +1,14 @@
+{
+  "name": "دَوَّر — منصة المفقودات والمعثورات",
+  "short_name": "دَوَّر",
+  "description": "بلّغ عن الأغراض المفقودة والمعثور عليها، وشوف المطابقات على الخريطة، وتواصل بأمان.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f7f2e8",
+  "theme_color": "#0f1c1a",
+  "lang": "ar",
+  "dir": "rtl",
+  "icons": [
+    {"src": "./assets/img/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}
+  ]
+}
