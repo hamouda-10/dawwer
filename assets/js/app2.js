@@ -323,7 +323,8 @@ views.item = {
             <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:20px">
               ${mine
                 ? `<a class="btn btn-primary" href="#/matches">${icon('route')} ${t('go_matches')}</a>`
-                : `<a class="btn btn-primary" href="#/verify/${r.id}">${icon('shield')} ${t('verify')}</a>`}
+                : `<button class="btn btn-primary" id="chatBtn" data-report="${r.id}">${icon('chat')} ${LANG === 'ar' ? 'كلّم صاحب البلاغ' : 'Message the owner'}</button>
+                   <a class="btn btn-ghost" href="#/verify/${r.id}">${icon('shield')} ${LANG === 'ar' ? 'أثبت إنه بتاعك (اختياري)' : 'Prove ownership (optional)'}</a>`}
               <button class="btn btn-ghost" id="shareBtn">${icon('copy')} ${t('share_wa')}</button>
             </div>
           </div>
@@ -341,6 +342,17 @@ views.item = {
       const map = baseMap(node, [r.approx.lat, r.approx.lng], 14);
       L.marker([r.approx.lat, r.approx.lng], {icon: pin(r.kind)}).addTo(map).bindPopup(popupFor(r)).openPopup();
       L.circle([r.approx.lat, r.approx.lng], {radius: 420, color: '#12433f', weight: 1, opacity: .35, fillColor: '#12433f', fillOpacity: .06}).addTo(map);
+      const chatBtn = $('#chatBtn');
+      if (chatBtn) chatBtn.addEventListener('click', async () => {
+        chatBtn.disabled = true;
+        try {
+          const res = await API.post(`/reports/${encodeURIComponent(chatBtn.dataset.report)}/thread`, {});
+          location.hash = '#/thread/' + res.thread_id;
+        } catch (e) {
+          chatBtn.disabled = false;
+          toast(e.message || (LANG === 'ar' ? 'حصلت مشكلة، جرّب تاني' : 'Something went wrong'));
+        }
+      });
       const share = $('#shareBtn');
       if (share) share.addEventListener('click', async () => {
         const url = location.href.split('#')[0] + `#/item/${r.id}`;
@@ -422,6 +434,41 @@ views.verify = {
     catch (e) { return `<section class="section" style="padding-top:calc(var(--nav-h) + 60px)"><div class="wrap">${emptyState('search', t('item_not_found'))}</div></section>`; }
     const r = data.report;
     const qs = data.questions || [];
+    const mine = data.mine || (Store.user && r.user_id === Store.user.id);
+    if (mine) {
+      const myQs = (data.mine && data.mine.questions) || [];
+      return `<section class="section" style="padding-top:calc(var(--nav-h) + 30px)">
+        <div class="wrap" style="max-width:760px">
+          <span class="eyebrow">${LANG === 'ar' ? 'بلاغك' : 'Your report'}</span>
+          <h1 class="h1" style="font-size:clamp(26px,3.6vw,40px)">${LANG === 'ar' ? 'إدارة البلاغ' : 'Manage report'}</h1>
+          <p class="lead" style="margin-top:10px">${LANG === 'ar' ? 'ده بلاغك إنت، فمش محتاج تثبت ملكيته. من هنا تدير أسئلة التحقق وتتابع المطابقات.' : 'This is your own report, so no ownership proof is needed.'}</p>
+          <div class="form-card" style="margin-top:22px">
+            <div style="display:flex;gap:12px;align-items:center;margin-bottom:16px">
+              <img src="${photoOf(r)}" alt="" style="width:74px;height:74px;border-radius:12px;object-fit:cover" />
+              <div><b style="font-size:15.5px">${esc(r.title)}</b><div class="hint">${esc(areaName(r.area))} · ${fmtDate(r.event_date)} · ${esc(r.code || '')}</div></div>
+            </div>
+            <b style="display:block;margin-bottom:6px">${LANG === 'ar' ? 'أسئلة التحقق الحالية' : 'Current verification questions'}</b>
+            ${myQs.length ? `<ul class="ticks" style="margin-bottom:14px">${myQs.map(q => `<li>${icon('check')}<span>${esc(q.prompt)}</span></li>`).join('')}</ul>`
+              : `<p class="hint" style="color:var(--rust);font-weight:700">${LANG === 'ar' ? 'البلاغ ده من غير أسئلة تحقق، فمحدش يقدر يثبت إنه بتاعه. ضيف سؤالين على الأقل.' : 'No verification questions yet.'}</p>`}
+            <div style="margin-top:10px">
+              <label class="fl">${LANG === 'ar' ? 'ضيف / عدّل سؤالين (السؤال + الإجابة الصح)' : 'Add two questions'}</label>
+              <div style="display:grid;gap:10px;margin-top:8px">
+                <input class="input" id="nq1" placeholder="${LANG === 'ar' ? 'السؤال الأول' : 'Question 1'}" maxlength="120" />
+                <input class="input" id="na1" placeholder="${LANG === 'ar' ? 'الإجابة الصح' : 'Answer 1'}" maxlength="120" />
+                <input class="input" id="nq2" placeholder="${LANG === 'ar' ? 'السؤال التاني' : 'Question 2'}" maxlength="120" />
+                <input class="input" id="na2" placeholder="${LANG === 'ar' ? 'الإجابة الصح' : 'Answer 2'}" maxlength="120" />
+              </div>
+              <button class="btn btn-primary btn-sm" id="saveQs" style="margin-top:12px">${LANG === 'ar' ? 'احفظ الأسئلة' : 'Save questions'}</button>
+              <p class="hint" id="qsMsg" style="margin-top:10px"></p>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
+              <a class="btn btn-teal btn-sm" href="#/matches">${icon('route')} ${t('go_matches')}</a>
+              <a class="btn btn-ghost btn-sm" href="#/my">${t('my_title')}</a>
+            </div>
+          </div>
+        </div>
+      </section>`;
+    }
     return `<section class="section" style="padding-top:calc(var(--nav-h) + 30px)">
       <div class="wrap" style="max-width:760px">
         <span class="eyebrow">${LANG === 'ar' ? 'الخطوة الأهم' : 'The key step'}</span>
@@ -433,8 +480,8 @@ views.verify = {
             <div><b style="font-size:15.5px">${esc(r.title)}</b><div class="hint">${esc(areaName(r.area))} · ${fmtDate(r.event_date)}</div></div>
           </div>
           ${qs.length ? qs.map((q, i) => `<div style="margin-bottom:14px"><label class="fl">${esc(q.prompt)}</label><input class="input" data-q="${i}" placeholder="${t('answer_ph')}" maxlength="200" /></div>`).join('')
-            : `<div class="notice">${icon('shield')}<span>${LANG === 'ar' ? 'مفيش أسئلة تحقق على البلاغ ده.' : 'This report has no verification questions.'}</span></div>`}
-          <button class="btn btn-primary btn-block" id="verifyBtn" style="margin-top:8px">${icon('shield')} ${t('verify_btn')}</button>
+            : `<div class="notice" style="border-color:var(--rust)">${icon('shield')}<span><b>البلاغ ده من غير أسئلة تحقق، فمفيش طريقة تثبت بيه ملكيتك.</b><br/>كلّم صاحب البلاغ يضيف سؤالين من صفحة بلاغه، وبعدها تقدر تثبت ملكيتك.</span></div>`}
+          <button class="btn btn-primary btn-block" id="verifyBtn" style="margin-top:8px" ${qs.length ? '' : 'disabled'}>${icon('shield')} ${qs.length ? t('verify_btn') : (LANG === 'ar' ? 'مستني صاحب البلاغ يضيف الأسئلة' : 'Waiting for questions')}</button>
           <p class="hint" id="verifyMsg" style="margin-top:12px"></p>
         </div>
       </div>
@@ -442,6 +489,24 @@ views.verify = {
   },
   after(){
     const id = state.route.params[0];
+    const saveQs = $('#saveQs');
+    if (saveQs) saveQs.addEventListener('click', async () => {
+      const msg = $('#qsMsg');
+      const qs = [
+        {prompt: $('#nq1').value.trim(), answer: $('#na1').value.trim()},
+        {prompt: $('#nq2').value.trim(), answer: $('#na2').value.trim()}
+      ].filter(q => q.prompt && q.answer);
+      if (qs.length < 2) { msg.innerHTML = `<span style="color:var(--rust);font-weight:700">لازم سؤالين بإجاباتهم.</span>`; return; }
+      saveQs.disabled = true;
+      try {
+        await API.post(`/reports/${encodeURIComponent(id)}/questions`, {questions: qs});
+        toast('الأسئلة اتحفظت');
+        render();
+      } catch (e) {
+        msg.innerHTML = `<span style="color:var(--rust);font-weight:700">${esc(e.message || 'حصلت مشكلة، جرّب تاني')}</span>`;
+        saveQs.disabled = false;
+      }
+    });
     const btn = $('#verifyBtn');
     if (!btn) return;
     btn.addEventListener('click', async () => {
@@ -453,7 +518,16 @@ views.verify = {
         location.hash = `#/thread/${res.thread_id}`;
       } catch (e) {
         btn.disabled = false;
-        $('#verifyMsg').innerHTML = `<span style="color:var(--rust);font-weight:700">${e.status === 403 ? t('verify_fail') : esc(e.message)}</span>`;
+        const msg = e.status === 403
+          ? (LANG === 'ar' ? 'الإجابة مش مطابقة. جرّب تاني، أو كلّم صاحب البلاغ واتفق معاه على التسليم.' : 'Answers did not match. Try again or message the owner.')
+          : esc(e.message);
+        $('#verifyMsg').innerHTML = `<span style="color:var(--rust);font-weight:700">${msg}</span>
+          <div style="margin-top:10px"><button class="btn btn-teal btn-sm" id="verifyChatBtn">${icon('chat')} ${LANG === 'ar' ? 'كلّم صاحب البلاغ' : 'Message the owner'}</button></div>`;
+        const cb = $('#verifyChatBtn');
+        if (cb) cb.addEventListener('click', async () => {
+          try { const res = await API.post(`/reports/${encodeURIComponent(id)}/thread`, {}); location.hash = '#/thread/' + res.thread_id; }
+          catch (err) { toast(err.message || 'حصلت مشكلة'); }
+        });
       }
     });
   }

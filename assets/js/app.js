@@ -318,9 +318,9 @@ views.explore = {
             <div style="display:flex;align-items:center;gap:8px;border:1px solid var(--line-strong);border-radius:12px;padding-inline:12px;background:#fff">
               ${icon('search')}<input class="input" id="fq" style="border:0;padding:11px 0" placeholder="${t('search_ph')}" value="${esc(q.q || '')}" />
             </div>
-            <select class="select" id="fcat"><option value="">${t('cat_any')}</option>${CATS.map(c => `<option value="${c.id}" ${q.cat === c.id ? 'selected' : ''}>${c[LANG]}</option>`).join('')}</select>
-            <select class="select" id="fgov"><option value="">كل المحافظات</option></select>
-            <select class="select" id="fdate"><option value="">${t('date_any')}</option><option value="7">${t('date_7')}</option><option value="30">${t('date_30')}</option></select>
+            <button id="fcat" data-value="${esc(q.cat || '')}" data-cat="1"></button>
+            <button id="fgov" data-value="${esc(q.gov || '')}"></button>
+            <button id="fdate" data-value=""></button>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
             <button class="chip active" data-kind="all">${t('filter_all')}</button>
@@ -369,9 +369,12 @@ views.explore = {
     const load = async () => {
       const params = new URLSearchParams();
       if (kind !== 'all') params.set('kind', kind);
-      if ($('#fcat').value) params.set('cat', $('#fcat').value);
-      if ($('#fgov').value) params.set('gov', $('#fgov').value);
-      if ($('#fdate').value) params.set('days', $('#fdate').value);
+      const catVal = $('#fcat').dataset.value || '';
+      const govVal = $('#fgov').dataset.value || '';
+      const dateVal = $('#fdate').dataset.value || '';
+      if (catVal) params.set('cat', catVal);
+      if (govVal) params.set('gov', govVal);
+      if (dateVal) params.set('days', dateVal);
       if ($('#fq').value.trim()) params.set('q', $('#fq').value.trim());
       params.set('limit', '60');
       results.innerHTML = `<p class="hint">${t('loading')}</p>`;
@@ -382,11 +385,33 @@ views.explore = {
     };
 
     $('#fq').addEventListener('input', debounce(load, 280));
-    ['#fcat', '#fgov', '#fdate'].forEach(sel => $(sel).addEventListener('change', load));
-    API.get('/geo/govs').then(r => {
-      const sel = $('#fgov');
-      if (sel) sel.innerHTML = `<option value="">كل المحافظات</option>` + r.govs.map(g => `<option value="${esc(g.name_ar)}">${esc(g.name_ar)}</option>`).join('');
-    }).catch(() => {});
+    if (window.DAWWER && DAWWER.simplePicker) {
+      DAWWER.simplePicker('#fcat', {
+        title: LANG === 'ar' ? 'التصنيف' : 'Category',
+        placeholder: LANG === 'ar' ? 'كل التصنيفات' : 'All categories',
+        rows: CATS.map(c => c[LANG]),
+        onChange(label) {
+          const hit = CATS.find(c => c[LANG] === label);
+          $('#fcat').dataset.value = hit ? hit.id : '';
+          load();
+        }
+      });
+      DAWWER.simplePicker('#fgov', {
+        title: LANG === 'ar' ? 'المحافظة' : 'Governorate',
+        placeholder: LANG === 'ar' ? 'كل المحافظات' : 'All governorates',
+        loader: async () => (await API.get('/geo/govs')).govs.map(g => g.name_ar),
+        onChange(label) { $('#fgov').dataset.value = label || ''; load(); }
+      });
+      DAWWER.simplePicker('#fdate', {
+        title: LANG === 'ar' ? 'التاريخ' : 'Date',
+        placeholder: LANG === 'ar' ? 'أي وقت' : 'Any time',
+        rows: LANG === 'ar' ? ['أي وقت', 'آخر ٧ أيام', 'آخر ٣٠ يوم'] : ['Any time', 'Last 7 days', 'Last 30 days'],
+        onChange(label) {
+          $('#fdate').dataset.value = label === 'آخر ٧ أيام' || label === 'Last 7 days' ? '7' : (label === 'آخر ٣٠ يوم' || label === 'Last 30 days' ? '30' : '');
+          load();
+        }
+      });
+    }
     $$('.chip[data-kind]').forEach(chip => chip.addEventListener('click', () => {
       $$('.chip[data-kind]').forEach(c => c.classList.remove('active'));
       chip.classList.add('active');

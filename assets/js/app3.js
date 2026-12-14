@@ -1,5 +1,33 @@
 /* ============ DAWWER — auth, messages, my reports, notifications, handover, admin ============ */
 
+
+/* compress an image file on the device until it fits the byte budget */
+function shrinkImage(file, maxSide, quality, maxBytes){
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let {width, height} = img;
+      const scale = Math.min(1, maxSide / Math.max(width, height));
+      width = Math.round(width * scale); height = Math.round(height * scale);
+      const canvas = document.createElement('canvas');
+      canvas.width = width; canvas.height = height;
+      canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+      let q = quality;
+      let out = canvas.toDataURL('image/jpeg', q);
+      while (out.length * 0.75 > maxBytes && q > 0.35) {
+        q -= 0.1;
+        out = canvas.toDataURL('image/jpeg', q);
+      }
+      if (out.length * 0.75 > maxBytes) return reject(new Error('الصورة كبيرة، جرّب صورة أصغر'));
+      resolve(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('مقدرناش نقرا الصورة')); };
+    img.src = url;
+  });
+}
+
 /* ---------------- auth ---------------- */
 function googleMark(){
   return `<svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true" style="flex:0 0 auto">
@@ -192,12 +220,21 @@ views.thread = {
               <div class="hint">${esc(data.other_report ? data.other_report.title : '')}${data.other.rating ? ` · ★ ${data.other.rating}` : ''}</div>
             </div>
             <span class="pill pill-gold">${th.score}% ${t('score')}</span>
+            <span class="pill ${th.verified ? 'pill-found' : 'pill-neutral'}">${th.verified ? (LANG === 'ar' ? 'عدّى التحقق' : 'verified') : (LANG === 'ar' ? 'لسه مااتحققش' : 'not verified')}</span>
             <span class="pill ${closed ? 'pill-found' : 'pill-neutral'}">${closed ? t('status_closed') : t('status_open')}</span>
           </div>
           <div class="msgs" id="msgs">
             ${data.messages.map(m => {
               const cls = m.kind === 'system' ? 'sys' : (m.user_id === Store.user.id ? 'me' : 'them');
               const time = new Date(m.created_at).toLocaleTimeString(LANG === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', {hour: '2-digit', minute: '2-digit'});
+              if (m.kind === 'photo' && m.photo_id) {
+                const url = `/api/threads/${encodeURIComponent(th.id)}/photo/${encodeURIComponent(m.photo_id)}`;
+                return `<div class="msg ${cls} msg-photo">
+                  <a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="صورة في المحادثة" loading="lazy" /></a>
+                  <span class="t">${time}</span>
+                  ${cls === 'them' ? `<button type="button" class="proof-btn" data-proof="${esc(m.photo_id)}">${LANG === 'ar' ? 'الصورة دي تثبت الملكية' : 'This proves ownership'}</button>` : ''}
+                </div>`;
+              }
               return `<div class="msg ${cls}">${esc(m.body)}${cls === 'sys' ? '' : `<span class="t">${time}</span>`}</div>`;
             }).join('')}
           </div>
@@ -209,7 +246,12 @@ views.thread = {
           <div class="composer">
             <input id="msgInput" placeholder="${t('chat_placeholder')}" maxlength="1000" />
             <button class="btn btn-primary" id="sendBtn">${icon('arrowLeft')} ${t('send')}</button>
-          </div>`}
+            <label class="btn btn-ghost attach-btn" title="${LANG === 'ar' ? 'ابعت صورة' : 'Send a photo'}">
+              ${icon('camera')}
+              <input type="file" id="photoInput" accept="image/*" capture="environment" hidden />
+            </label>
+          </div>
+          <p class="hint" style="padding:0 18px 10px">${LANG === 'ar' ? 'الصور بتتشال قبل الرفع وتوصل لحد 320 كيلوبايت، ومحدش يشوفها غير طرفي المحادثة.' : 'Photos are compressed before upload (max 320KB) and only the two of you can see them.'}</p>`}
         </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
           ${!closed ? `<a class="btn btn-teal" href="#/handover/${th.id}">${icon('qr')} ${t('qr_handover')}</a>` : ''}
@@ -249,6 +291,32 @@ views.thread = {
       input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
       $$('.quick button').forEach(b => b.addEventListener('click', () => { input.value = b.dataset.q; send(); }));
     }
+
+    /* photo upload: compress on device, then post as data URL (max 320KB) */
+    const photoInput = $('#photoInput');
+    if (photoInput) photoInput.addEventListener('change', async () => {
+      const file = photoInput.files && photoInput.files[0];
+      if (!file) return;
+      if (!/^image\//.test(file.type)) { toast('الملف لازم يكون صورة'); photoInput.value = ''; return; }
+      try {
+        const dataUrl = await shrinkImage(file, 900, 0.72, 320 * 1024);
+        await API.post(`/threads/${encodeURIComponent(id)}/photo`, {dataUrl});
+        render();
+      } catch (e) {
+        toast(e.message || 'مقدرناش نرفع الصورة، جرّب صورة أصغر');
+      }
+      photoInput.value = '';
+    });
+
+    /* mark a received photo as proof of ownership */
+    $$('[data-proof]').forEach(b => b.addEventListener('click', async () => {
+      b.disabled = true;
+      try {
+        await API.post(`/threads/${encodeURIComponent(id)}/photo/${encodeURIComponent(b.dataset.proof)}/proof`, {});
+        toast('اتعلّمت كدليل على الملكية');
+        render();
+      } catch (e) { toast(e.message || 'حصلت مشكلة'); b.disabled = false; }
+    }));
     let stars = 0;
     $$('[data-star]').forEach(b => b.addEventListener('click', () => {
       stars = parseInt(b.dataset.star, 10);
@@ -615,85 +683,175 @@ views.admin = {
     if (!Store.user || Store.user.role !== 'admin') {
       return `<section class="section" style="padding-top:calc(var(--nav-h) + 60px)"><div class="wrap">${emptyState('shield', t('admin_need'), `<a class="btn btn-teal btn-sm" href="#/">${t('back_home')}</a>`)}</div></section>`;
     }
-    let data;
-    try { data = await API.get('/admin/overview'); }
-    catch (e) { return `<section class="section" style="padding-top:calc(var(--nav-h) + 60px)"><div class="wrap">${emptyState('shield', t('admin_need'))}</div></section>`; }
-    const s = data.stats;
-    return `<section class="section" style="padding-top:calc(var(--nav-h) + 34px)">
-      <div class="wrap" style="max-width:1000px">
-        <span class="eyebrow">${LANG === 'ar' ? 'المراجعة' : 'Moderation'}</span>
-        <h1 class="h1" style="font-size:clamp(28px,4vw,40px)">${t('admin_title')}</h1>
-        <p class="lead" style="margin-top:10px">${t('admin_lead')}</p>
-        <div class="grid grid-3" style="margin-top:24px">
-          ${[['admin_users', s.users], ['admin_reports', s.reports], ['admin_open', s.open], ['admin_closed', s.closed], ['admin_delivered', s.delivered], ['admin_hidden', s.hidden]].map(([k, v]) => `
-            <div class="card" style="padding:18px"><div class="hint">${t(k)}</div><b style="font-size:26px;font-family:var(--font-en)">${v}</b></div>`).join('')}
+    const tab = state.route.query.tab || 'reports';
+    const q = state.route.query.q || '';
+    const tabs = [
+      ['reports', LANG === 'ar' ? 'البلاغات' : 'Reports'],
+      ['users', LANG === 'ar' ? 'المستخدمين' : 'Users'],
+      ['content', LANG === 'ar' ? 'المحتوى' : 'Content'],
+      ['threads', LANG === 'ar' ? 'المحادثات' : 'Chats'],
+      ['audit', LANG === 'ar' ? 'السجل' : 'Audit']
+    ];
+    let body = '';
+    if (tab === 'reports') {
+      let rows = [];
+      try { rows = (await API.get(`/admin/reports?q=${encodeURIComponent(q)}${state.route.query.status ? '&status=' + state.route.query.status : ''}${state.route.query.moderation ? '&moderation=' + state.route.query.moderation : ''}`)).reports; } catch (e) {}
+      body = `<div class="admin-bar">
+          <input class="input" id="aSearch" placeholder="${LANG === 'ar' ? 'دوّر بعنوان أو كود…' : 'Search title or code'}" value="${esc(q)}" />
+          <select class="select" id="aStatus"><option value="">${LANG === 'ar' ? 'كل الحالات' : 'All status'}</option><option value="open" ${state.route.query.status === 'open' ? 'selected' : ''}>${LANG === 'ar' ? 'مفتوح' : 'open'}</option><option value="closed" ${state.route.query.status === 'closed' ? 'selected' : ''}>${LANG === 'ar' ? 'مقفول' : 'closed'}</option></select>
+          <select class="select" id="aMod"><option value="">${LANG === 'ar' ? 'كل الظهور' : 'All'}</option><option value="ok" ${state.route.query.moderation === 'ok' ? 'selected' : ''}>${LANG === 'ar' ? 'ظاهر' : 'visible'}</option><option value="hidden" ${state.route.query.moderation === 'hidden' ? 'selected' : ''}>${LANG === 'ar' ? 'مخفي' : 'hidden'}</option></select>
         </div>
-        <div class="card" style="padding:16px;margin-top:20px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-          <div style="flex:1;min-width:220px">
-            <b style="font-size:15px">بيانات المحافظات والمدن والقرى</b>
-            <p class="hint">${LANG === 'ar' ? 'استيراد 27 محافظة و418 مدينة و5773 قرية/حي في قاعدة البيانات (مصدر مجتمعي مفتوح).' : 'Import 27 governorates, 418 cities and 5773 villages.'}</p>
+        <div class="admin-table">${rows.length ? rows.map(r => `
+          <div class="admin-row">
+            <img src="${photoOf(r)}" alt="" />
+            <div style="flex:1;min-width:150px">
+              <b>${esc(r.title)}</b>
+              <div class="hint">${esc(r.code || '')} · ${esc(r.gov || '')} ${esc(r.city || '')} · ${esc(catName(r.category))}</div>
+              <div class="hint">${r.kind === 'lost' ? t('filter_lost') : t('filter_found')} · ${r.status} · ${r.moderation} · ${r.threads} ${LANG === 'ar' ? 'محادثة' : 'chats'}</div>
+            </div>
+            <div class="admin-actions">
+              <a class="btn btn-ghost btn-sm" href="#/item/${r.id}">${t('view')}</a>
+              <button class="btn btn-ghost btn-sm" data-edit="${r.id}">${LANG === 'ar' ? 'تعديل' : 'Edit'}</button>
+              <button class="btn btn-ghost btn-sm" data-hide="${r.id}" data-mod="${r.moderation === 'hidden' ? 'ok' : 'hidden'}">${r.moderation === 'hidden' ? (LANG === 'ar' ? 'إرجاع' : 'Restore') : (LANG === 'ar' ? 'إخفاء' : 'Hide')}</button>
+              <button class="btn btn-ghost btn-sm" data-close="${r.id}" data-status="${r.status === 'closed' ? 'open' : 'closed'}">${r.status === 'closed' ? (LANG === 'ar' ? 'فتح' : 'Open') : (LANG === 'ar' ? 'إغلاق' : 'Close')}</button>
+              <button class="btn btn-ghost btn-sm" style="color:var(--rust)" data-del="${r.id}">${LANG === 'ar' ? 'حذف' : 'Delete'}</button>
+            </div>
+          </div>`).join('') : emptyState('docs', LANG === 'ar' ? 'مفيش بلاغات مطابقة' : 'No reports')}</div>`;
+    } else if (tab === 'users') {
+      let rows = [];
+      try { rows = (await API.get(`/admin/users?q=${encodeURIComponent(q)}`)).users; } catch (e) {}
+      body = `<div class="admin-bar"><input class="input" id="aSearch" placeholder="${LANG === 'ar' ? 'دوّر باسم المستخدم…' : 'Search users'}" value="${esc(q)}" /></div>
+        <div class="admin-table">${rows.map(u => `
+          <div class="admin-row">
+            <span class="avatar">${esc((u.display_name || 'D').slice(0, 1))}</span>
+            <div style="flex:1;min-width:150px">
+              <b>${esc(u.display_name)}</b>
+              <div class="hint" dir="ltr">@${esc(u.handle)}${u.email ? ' · ' + esc(u.email) : ''}</div>
+              <div class="hint">${u.role} · ${u.reports} ${LANG === 'ar' ? 'بلاغ' : 'reports'}${u.disabled ? ' · ' + (LANG === 'ar' ? 'موقوف' : 'disabled') : ''}${u.google ? ' · Google' : ''}</div>
+            </div>
+            <div class="admin-actions">
+              <button class="btn btn-ghost btn-sm" data-role="${u.id}" data-next="${u.role === 'admin' ? 'user' : 'admin'}">${u.role === 'admin' ? (LANG === 'ar' ? 'خلّيه مستخدم' : 'Make user') : (LANG === 'ar' ? 'خلّيه أدمن' : 'Make admin')}</button>
+              <button class="btn btn-ghost btn-sm" data-dis="${u.id}" data-next="${u.disabled ? 0 : 1}">${u.disabled ? (LANG === 'ar' ? 'تفعيل' : 'Enable') : (LANG === 'ar' ? 'إيقاف' : 'Disable')}</button>
+              <button class="btn btn-ghost btn-sm" style="color:var(--rust)" data-udel="${u.id}">${LANG === 'ar' ? 'حذف' : 'Delete'}</button>
+            </div>
+          </div>`).join('')}</div>`;
+    } else if (tab === 'content') {
+      let content = [];
+      try { content = (await API.get('/admin/content')).content; } catch (e) {}
+      const map = {}; content.forEach(c => { map[c.k] = c.v; });
+      const fields = [
+        ['about_lead', LANG === 'ar' ? 'نص صفحة عن المنصة' : 'About lead'],
+        ['how_lead', LANG === 'ar' ? 'نص صفحة إزاي بيشتغل' : 'How it works lead'],
+        ['footer_about', LANG === 'ar' ? 'نص الفوتر' : 'Footer text'],
+        ['empty_reports', LANG === 'ar' ? 'رسالة مفيش بلاغات' : 'Empty reports'],
+        ['notice_banner', LANG === 'ar' ? 'شريط تنبيه فوق الموقع' : 'Top banner']
+      ];
+      body = `<div class="form-card" style="display:grid;gap:14px">
+        ${fields.map(([k, label]) => `<div><label class="fl">${label}</label>
+          <textarea class="textarea" data-content="${k}" maxlength="2000" placeholder="${LANG === 'ar' ? 'اكتب النص اللي يظهر للناس…' : ''}">${esc(map[k] || '')}</textarea></div>`).join('')}
+        <button class="btn btn-primary" id="saveContent">${LANG === 'ar' ? 'احفظ المحتوى' : 'Save content'}</button>
+        <p class="hint">${LANG === 'ar' ? 'المحتوى بيتخزن في D1 وبيظهر للناس على طول من غير نشر كود.' : 'Stored in D1, shown live.'}</p>
+      </div>`;
+    } else if (tab === 'threads') {
+      let rows = [];
+      try { rows = (await API.get('/admin/threads')).threads; } catch (e) {}
+      body = `<div class="admin-table">${rows.map(t2 => `
+        <div class="admin-row">
+          <div style="flex:1;min-width:160px">
+            <b dir="ltr">${esc(t2.id)}</b>
+            <div class="hint">${t2.msgs} ${LANG === 'ar' ? 'رسالة' : 'messages'} · ${t2.status} · ${t2.verified ? (LANG === 'ar' ? 'متحقق' : 'verified') : (LANG === 'ar' ? 'مش متحقق' : 'not verified')}</div>
+            <div class="hint">${esc((t2.last_body || '').slice(0, 80))}</div>
           </div>
-          <button class="btn btn-ghost btn-sm" id="geoImport">استيراد البيانات</button>
-          <span class="hint" id="geoMsg"></span>
+          <div class="admin-actions">
+            <a class="btn btn-ghost btn-sm" href="#/thread/${t2.id}">${LANG === 'ar' ? 'افتح' : 'Open'}</a>
+            <button class="btn btn-ghost btn-sm" data-tclose="${t2.id}">${LANG === 'ar' ? 'إغلاق المحادثة' : 'Close chat'}</button>
+          </div>
+        </div>`).join('') || emptyState('chat', LANG === 'ar' ? 'مفيش محادثات' : 'No chats')}</div>`;
+    } else {
+      let rows = [];
+      try { rows = (await API.get('/admin/audit')).log; } catch (e) {}
+      body = `<div class="admin-table">${rows.map(a => `
+        <div class="admin-row"><div style="flex:1"><b dir="ltr">${esc(a.action)}</b>
+          <div class="hint">@${esc(a.handle || '')} · ${esc(a.target || '')} · ${fmtDate(a.created_at)}</div>
+          <div class="hint">${esc(a.detail || '')}</div></div></div>`).join('') || emptyState('docs', LANG === 'ar' ? 'السجل فاضي' : 'Empty log')}</div>`;
+    }
+    return `<section class="section" style="padding-top:calc(var(--nav-h) + 28px)">
+      <div class="wrap" style="max-width:1000px">
+        <span class="eyebrow">${LANG === 'ar' ? 'لوحة التحكم' : 'Control panel'}</span>
+        <h1 class="h1" style="font-size:clamp(26px,4vw,38px)">${LANG === 'ar' ? 'الإدارة' : 'Admin'}</h1>
+        <div class="admin-tabs">
+          ${tabs.map(([id, label]) => `<a href="#/admin?tab=${id}" class="${tab === id ? 'is-on' : ''}">${label}</a>`).join('')}
         </div>
-        <h2 class="h3" style="margin:30px 0 14px">${t('admin_recent')}</h2>
-        <div class="grid" style="gap:10px">
-          ${data.recent.length ? data.recent.map(r => `
-            <div class="card" style="padding:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-              <div style="flex:1;min-width:200px">
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px">
-                  <span class="pill ${r.kind === 'lost' ? 'pill-lost' : 'pill-found'}">${r.kind === 'lost' ? t('filter_lost') : t('filter_found')}</span>
-                  <span class="pill pill-neutral">${catName(r.category)}</span>
-                  <span class="pill pill-neutral">${r.status}</span>
-                  ${r.moderation === 'hidden' ? `<span class="pill pill-lost">${t('admin_hidden_tag')}</span>` : ''}
-                </div>
-                <a href="#/item/${r.id}" style="font-weight:800">${esc(r.title)}</a>
-                <div class="hint">@${esc(r.handle)} · ${esc(areaName(r.area))} · ${timeAgo(r.created_at)} · ${r.photos} 📷 · ${r.questions} Q</div>
-              </div>
-              <div style="display:flex;gap:8px">
-                ${r.moderation === 'hidden'
-                  ? `<button class="btn btn-ghost btn-sm" data-mod="restore" data-id="${r.id}">${t('admin_restore')}</button>`
-                  : `<button class="btn btn-ghost btn-sm" data-mod="hide" data-id="${r.id}" style="color:var(--rust)">${t('admin_hide')}</button>`}
-              </div>
-            </div>`).join('') : `<div class="card">${emptyState('docs', t('empty_reports'))}</div>`}
-        </div>
+        ${body}
       </div>
     </section>`;
   },
   after(){
-    const geoBtn = $('#geoImport');
-    if (geoBtn) geoBtn.addEventListener('click', async () => {
-      const msg = $('#geoMsg');
-      geoBtn.disabled = true;
-      msg.textContent = 'جاري التحميل…';
-      try {
-        const data = await fetch('./geo.json').then(r => r.json());
-        let done = {govs: 0, cities: 0, areas: 0};
-        const r1 = await API.post('/admin/geo-import', {govs: data.govs});
-        done.govs = r1.govs;
-        for (let i = 0; i < data.cities.length; i += 400) {
-          const r = await API.post('/admin/geo-import', {cities: data.cities.slice(i, i + 400)});
-          done.cities += r.cities;
-          msg.textContent = `مدن: ${done.cities}`;
-        }
-        for (let i = 0; i < data.areas.length; i += 400) {
-          const r = await API.post('/admin/geo-import', {areas: data.areas.slice(i, i + 400)});
-          done.areas += r.areas;
-          msg.textContent = `قرى: ${done.areas}`;
-        }
-        msg.textContent = `خلص: ${done.govs} محافظة، ${done.cities} مدينة، ${done.areas} قرية`;
-        toast('بيانات المحافظات اتستوردت');
-      } catch (e) {
-        msg.textContent = e.message || 'فشل الاستيراد';
-      }
-      geoBtn.disabled = false;
-    });
-    $$('[data-mod]').forEach(btn => btn.addEventListener('click', async () => {
-      try {
-        await API.post('/admin/reports/' + btn.dataset.id, {action: btn.dataset.mod});
-        toast(t('saved_ok'));
-        render();
-      } catch (e) { toast(e.message || t('error_generic')); }
+    const tab = state.route.query.tab || 'reports';
+    const go = (patch) => {
+      const qs = new URLSearchParams(Object.assign({tab}, state.route.query, patch));
+      location.hash = '#/admin?' + qs.toString();
+    };
+    const search = $('#aSearch');
+    if (search) {
+      search.addEventListener('keydown', e => { if (e.key === 'Enter') go({q: search.value.trim()}); });
+      search.addEventListener('change', () => go({q: search.value.trim()}));
+    }
+    const st = $('#aStatus'); if (st) st.addEventListener('change', () => go({status: st.value}));
+    const md = $('#aMod'); if (md) md.addEventListener('change', () => go({moderation: md.value}));
+
+    $$('[data-edit]').forEach(b => b.addEventListener('click', async () => {
+      const id = b.dataset.edit;
+      const title = prompt('العنوان الجديد:', '');
+      if (title === null) return;
+      const desc = prompt('الوصف الجديد (سيبها فاضية لو مش عايز تغيّر):', '');
+      const body = {};
+      if (title.trim()) body.title = title.trim();
+      if (desc && desc.trim()) body.description = desc.trim();
+      if (!Object.keys(body).length) return;
+      try { await API.post('/admin/reports/' + id, body); toast('اتحفظ'); render(); }
+      catch (e) { toast(e.message || 'حصلت مشكلة'); }
     }));
+    $$('[data-hide]').forEach(b => b.addEventListener('click', async () => {
+      try { await API.post('/admin/reports/' + b.dataset.hide, {moderation: b.dataset.mod}); toast('اتغيّر'); render(); }
+      catch (e) { toast(e.message || 'حصلت مشكلة'); }
+    }));
+    $$('[data-close]').forEach(b => b.addEventListener('click', async () => {
+      try { await API.post('/admin/reports/' + b.dataset.close, {status: b.dataset.status}); toast('اتغيّر'); render(); }
+      catch (e) { toast(e.message || 'حصلت مشكلة'); }
+    }));
+    $$('[data-del]').forEach(b => b.addEventListener('click', async () => {
+      if (!confirm(LANG === 'ar' ? 'هتحذف البلاغ نهائيًا مع أسئلته وصوره. متأكد؟' : 'Delete this report for good?')) return;
+      try { await API.del('/admin/reports/' + b.dataset.del); toast('اتحذف'); render(); }
+      catch (e) { toast(e.message || 'حصلت مشكلة'); }
+    }));
+    $$('[data-role]').forEach(b => b.addEventListener('click', async () => {
+      try { await API.post('/admin/users/' + b.dataset.role, {role: b.dataset.next}); toast('اتغيّر الدور'); render(); }
+      catch (e) { toast(e.message || 'حصلت مشكلة'); }
+    }));
+    $$('[data-dis]').forEach(b => b.addEventListener('click', async () => {
+      try { await API.post('/admin/users/' + b.dataset.dis, {disabled: b.dataset.next === '1'}); toast('اتغيّر'); render(); }
+      catch (e) { toast(e.message || 'حصلت مشكلة'); }
+    }));
+    $$('[data-udel]').forEach(b => b.addEventListener('click', async () => {
+      if (!confirm(LANG === 'ar' ? 'هتحذف الحساب نهائيًا. متأكد؟' : 'Delete this account?')) return;
+      try { await API.del('/admin/users/' + b.dataset.udel); toast('اتحذف'); render(); }
+      catch (e) { toast(e.message || 'حصلت مشكلة'); }
+    }));
+    $$('[data-tclose]').forEach(b => b.addEventListener('click', async () => {
+      try { await API.post('/admin/threads/' + b.dataset.tclose + '/close', {}); toast('اتقفلت'); render(); }
+      catch (e) { toast(e.message || 'حصلت مشكلة'); }
+    }));
+    const saveContent = $('#saveContent');
+    if (saveContent) saveContent.addEventListener('click', async () => {
+      saveContent.disabled = true;
+      try {
+        for (const el of $$('[data-content]')) {
+          await API.post('/admin/content', {key: el.dataset.content, value: el.value});
+        }
+        toast('المحتوى اتحفظ');
+      } catch (e) { toast(e.message || 'حصلت مشكلة'); }
+      saveContent.disabled = false;
+    });
   }
 };
