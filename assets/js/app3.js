@@ -430,6 +430,8 @@ views.profile = {
       return `<section class="section" style="padding-top:calc(var(--nav-h) + 50px)"><div class="wrap" style="max-width:620px"><div class="form-card" style="text-align:center"><h2 class="h2" style="font-size:24px">${t('auth_need')}</h2><div style="display:flex;gap:10px;justify-content:center;margin-top:18px"><a class="btn btn-primary" href="#/login?next=${encodeURIComponent('#/profile')}">${t('nav_login')}</a><a class="btn btn-ghost" href="#/register?next=${encodeURIComponent('#/profile')}">${t('nav_register')}</a></div></div></div></section>`;
     }
     try { const me = await API.get('/auth/me'); if (me && me.user) Store.user = me.user; } catch (e) {}
+    let faceEnrolled = false;
+    try { faceEnrolled = (await API.get('/me/face')).enrolled; } catch (e) {}
     const u = Store.user;
     const welcome = state.route.query.welcome === '1' || !u.gov;
     let reports = [];
@@ -467,6 +469,16 @@ views.profile = {
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
             <div><label class="fl">${LANG === 'ar' ? 'تاريخ الانضمام' : 'Joined'}</label><input class="input" value="${fmtDate(u.created_at)}" disabled /></div>
             <div><label class="fl">${LANG === 'ar' ? 'التقييم' : 'Rating'}</label><input class="input" value="${u.rating ? '★ ' + u.rating + ' (' + u.rating_count + ')' : (LANG === 'ar' ? 'لسه مفيش تقييم' : 'no ratings yet')}" disabled /></div>
+          </div>
+
+          <div style="border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:8px">
+            <b style="font-size:14.5px">${LANG === 'ar' ? 'تحقق الوش' : 'Face check'}</b>
+            <span class="hint">${faceEnrolled ? (LANG === 'ar' ? 'وشك متسجل — بنستخدمه للتأكيد عند التسليم.' : 'Enrolled.') : (LANG === 'ar' ? 'لسه مسجلتش وشك. التحقق ده على مستوى المنتج (مش تحقق هوية حكومي).' : 'Not enrolled yet.')}</span>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <a class="btn btn-teal btn-sm" href="#/face">${icon('camera')} ${faceEnrolled ? (LANG === 'ar' ? 'حدّث صورة الوش' : 'Update face') : (LANG === 'ar' ? 'سجّل وشك' : 'Register face')}</a>
+              <a class="btn btn-ghost btn-sm" href="#/face?mode=test">${LANG === 'ar' ? 'جرّب الكاميرا' : 'Test camera'}</a>
+              ${faceEnrolled ? `<button class="btn btn-ghost btn-sm" id="faceDelete" style="color:var(--rust)">${LANG === 'ar' ? 'احذف بيانات الوش' : 'Delete face data'}</button>` : ''}
+            </div>
           </div>
 
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
@@ -525,6 +537,12 @@ views.profile = {
         if (msg) msg.innerHTML = `<span style="color:var(--rust);font-weight:700">${esc(e.message || t('error_generic'))}</span>`;
         save.disabled = false;
       }
+    });
+    const fd = $('#faceDelete');
+    if (fd) fd.addEventListener('click', async () => {
+      if (!confirm(LANG === 'ar' ? 'هتحذف وصف الوش نهائيًا. متأكد؟' : 'Delete face data?')) return;
+      try { await API.del('/me/face'); toast(LANG === 'ar' ? 'بيانات الوش اتحذفت' : 'Deleted'); render(); }
+      catch (e) { toast(e.message || 'حصلت مشكلة'); }
     });
     const btn = $('#profileLogout');
     if (btn) btn.addEventListener('click', async () => {
@@ -618,14 +636,46 @@ views.scan = {
     const stop = () => { stopFlag = true; if (raf) cancelAnimationFrame(raf); if (stream) stream.getTracks().forEach(t => t.stop()); };
     state.scanning = {stop};
 
+    /* face check right before confirming the handover (if the user enrolled a face) */
+    const captureFace = async () => {
+      let status = {enrolled: false};
+      try { status = await API.get('/me/face'); } catch (e) {}
+      if (!status.enrolled) return null;
+      stop();
+      const box = document.createElement('div');
+      box.className = 'form-card';
+      box.style.marginTop = '16px';
+      box.innerHTML = `<b>${LANG === 'ar' ? 'تأكيد الوش قبل التسليم' : 'Face check'}</b>
+        <div class="face-stage" style="margin-top:10px"><video id="hFaceVideo" autoplay playsinline muted></video><div class="face-ring"></div></div>
+        <p class="hint" id="hFaceStatus">${LANG === 'ar' ? 'خلّي وشك في النص وارمش مرة.' : 'Look at the camera.'}</p>
+        <button class="btn btn-primary btn-sm" id="hFaceStart">${icon('camera')} ${LANG === 'ar' ? 'ابدأ' : 'Start'}</button>`;
+      document.querySelector('#manualMsg').after(box);
+      return new Promise((resolve) => {
+        const start = box.querySelector('#hFaceStart');
+        const st = box.querySelector('#hFaceStatus');
+        start.addEventListener('click', () => {
+          start.disabled = true;
+          DAWWER_FACE.start({
+            video: box.querySelector('#hFaceVideo'),
+            status: st,
+            onDone: (desc) => resolve(desc),
+            onError: (m) => { st.textContent = m; start.disabled = false; }
+          });
+        });
+      });
+    };
+
     const confirm = async (code) => {
       try {
-        await API.post(`/threads/${encodeURIComponent(id)}/handover/confirm`, {code});
+        const descriptor = await captureFace();
+        const body = {code};
+        if (descriptor) body.descriptor = descriptor;
+        await API.post(`/threads/${encodeURIComponent(id)}/handover/confirm`, body);
         stop();
         toast(t('handover_done'));
         location.hash = `#/thread/${id}`;
       } catch (e) {
-        msg.textContent = e.status === 403 ? (LANG === 'ar' ? 'الكود غلط.' : 'Wrong code.') : (e.message || t('error_generic'));
+        msg.textContent = e.status === 403 ? (LANG === 'ar' ? 'الكود غلط أو الوش مش مطابق.' : 'Wrong code or face mismatch.') : (e.message || t('error_generic'));
       }
     };
     const tryPayload = (raw) => {
@@ -853,5 +903,93 @@ views.admin = {
       } catch (e) { toast(e.message || 'حصلت مشكلة'); }
       saveContent.disabled = false;
     });
+  }
+};
+
+/* ---------------- face verification (camera, on-device) ---------------- */
+views.face = {
+  title: 'تحقق الوش | دَوَّر',
+  async render(){
+    if (!Store.user) return `<section class="section" style="padding-top:calc(var(--nav-h) + 50px)"><div class="wrap" style="max-width:620px"><div class="form-card" style="text-align:center"><h2 class="h2" style="font-size:24px">${t('auth_need')}</h2><div style="margin-top:18px"><a class="btn btn-primary" href="#/login?next=${encodeURIComponent('#/face')}">${t('nav_login')}</a></div></div></div></section>`;
+    const mode = state.route.query.mode === 'test' ? 'test' : 'enroll';
+    let status = {enrolled: false};
+    try { status = await API.get('/me/face'); } catch (e) {}
+    return `<section class="section" style="padding-top:calc(var(--nav-h) + 28px)">
+      <div class="wrap" style="max-width:620px">
+        <span class="eyebrow">${LANG === 'ar' ? 'الأمان' : 'Safety'}</span>
+        <h1 class="h1" style="font-size:clamp(26px,4vw,38px)">${mode === 'test' ? (LANG === 'ar' ? 'جرّب الكاميرا' : 'Test the camera') : (LANG === 'ar' ? 'سجّل وشك' : 'Register your face')}</h1>
+        <p class="lead" style="margin-top:10px">${LANG === 'ar' ? 'بناخد صورة حية من الكاميرا الأمامية ونتأكد إن فيه وش واحد وإنك مش صورة. الوش بيتحوّل لوصف رياضي (أرقام) وده اللي بيتخزن — مش الصورة نفسها.' : 'We capture a live frame from the front camera.'}</p>
+
+        <div class="form-card" style="margin-top:18px;display:grid;gap:14px">
+          <div class="face-consent">
+            <b>${LANG === 'ar' ? 'موافقة صريحة' : 'Consent'}</b>
+            <p class="hint">${LANG === 'ar' ? 'التحقق ده على مستوى المنتج بس — يعني بيساعد يقلل الانتحال، ومش تحقق هوية حكومي ولا بياخد مكانه. بنخزّن وصف رياضي لوشك (أرقام) على السيرفر، ومش بنخزّن الصورة. تقدر تحذف البيانات في أي وقت من صفحة حسابك، والبيانات مش بتظهر لأي حد ولا في أي API عام.' : 'Product-level check only, not government ID.'}</p>
+            <label class="face-check"><input type="checkbox" id="faceConsent" ${mode === 'test' ? 'checked' : ''} /> <span>${LANG === 'ar' ? 'موافق على استخدام الكاميرا وتخزين وصف الوش' : 'I agree'}</span></label>
+          </div>
+
+          <div class="face-stage">
+            <video id="faceVideo" autoplay playsinline muted></video>
+            <div class="face-ring" aria-hidden="true"></div>
+          </div>
+          <p class="hint" id="faceStatus">${LANG === 'ar' ? 'اضغط "ابدأ" وخلّي وشك في النص.' : 'Press start.'}</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <button class="btn btn-primary" id="faceStart">${icon('camera')} ${LANG === 'ar' ? 'ابدأ' : 'Start'}</button>
+            <button class="btn btn-ghost" id="faceRetry" hidden>${LANG === 'ar' ? 'جرّب تاني' : 'Retry'}</button>
+            <a class="btn btn-ghost" href="#/profile">${LANG === 'ar' ? 'رجوع لحسابي' : 'Back'}</a>
+          </div>
+          <p class="hint">${status.enrolled ? (LANG === 'ar' ? 'عندك وصف وش متسجل بالفعل — أي تسجيل جديد بيستبدله.' : 'Already enrolled.') : ''}</p>
+        </div>
+      </div>
+    </section>`;
+  },
+  after(){
+    const mode = state.route.query.mode === 'test' ? 'test' : 'enroll';
+    const video = $('#faceVideo');
+    const statusEl = $('#faceStatus');
+    const startBtn = $('#faceStart');
+    const retryBtn = $('#faceRetry');
+    if (!video || !startBtn) return;
+    let ctrl = null;
+
+    const begin = () => {
+      if (!DAWWER_FACE) { statusEl.textContent = 'مكتبة الكشف مش موجودة، حدّث الصفحة وجرّب تاني.'; return; }
+      if (mode !== 'test' && !$('#faceConsent').checked) { statusEl.textContent = 'لازم توافق الأول على استخدام الكاميرا.'; return; }
+      startBtn.disabled = true;
+      retryBtn.hidden = true;
+      ctrl = DAWWER_FACE.start({
+        video,
+        status: statusEl,
+        onDone: async (descriptor) => {
+          statusEl.textContent = 'بنتأكد من الوش…';
+          try {
+            if (mode === 'test') {
+              const res = await API.post('/me/face/check', {descriptor});
+              statusEl.innerHTML = res.match
+                ? `<b style="color:var(--teal)">تمام — ده نفس الوش المسجل ✅ (فرق ${res.distance})</b>`
+                : `<b style="color:var(--rust)">الوش ده مش مطابق للوش المسجل (فرق ${res.distance})</b>`;
+              startBtn.disabled = false;
+              retryBtn.hidden = false;
+            } else {
+              await API.post('/me/face', {descriptor, consent: true});
+              toast('وشك اتسجل');
+              location.hash = '#/profile';
+            }
+          } catch (e) {
+            statusEl.innerHTML = `<span style="color:var(--rust);font-weight:700">${esc(e.message || 'حصلت مشكلة، جرّب تاني')}</span>`;
+            startBtn.disabled = false;
+            retryBtn.hidden = false;
+          }
+        },
+        onError: (msg) => {
+          statusEl.innerHTML = `<span style="color:var(--rust);font-weight:700">${esc(msg)}</span>`;
+          startBtn.disabled = false;
+          retryBtn.hidden = false;
+        }
+      });
+    };
+
+    startBtn.addEventListener('click', begin);
+    retryBtn.addEventListener('click', begin);
+    window.addEventListener('hashchange', () => { if (ctrl) ctrl.stop(); }, {once: true});
   }
 };
